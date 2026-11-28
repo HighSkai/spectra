@@ -1,0 +1,39 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "viewer",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "viewer",
+        "run",
+        "dev"
+      ],
+      "port": 5173
+    },
+    {
+      "name": "viewer-live",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "viewer",
+        "run",
+        "dev:live"
+      ],
+      "port": 5173
+    },
+    {
+      "name": "backend-sim",
+      "runtimeExecutable": "backend/.venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "-m",
+        "spectra_server",
+        "--sim",
+        "--data",
+        "backend/data"
+      ],
+      "port": 8420
+    }
+  ]
+}

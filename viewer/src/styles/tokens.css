@@ -1,0 +1,33 @@
+/* Spectra design tokens: near-black navy, one cyan accent (Wi-Fi + UI), violet reserved for Bluetooth. */
+:root {
+  --bg: #0a0d12;
+  --bg-raise: #0e131b;
+  --cyan: #38e8ff;
+  --cyan-soft: rgba(56, 232, 255, 0.16);
+  --cyan-line: rgba(56, 232, 255, 0.45);
+  --violet: #a98bff; /* Bluetooth devices only (Phase 3) */
+  --text: rgba(236, 242, 248, 0.92);
+  --text-dim: rgba(236, 242, 248, 0.52);
+  --text-faint: rgba(236, 242, 248, 0.3);
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.16);
+
+  --glass-bg: rgba(13, 18, 26, 0.52);
+  --glass-border: 1px solid rgba(255, 255, 255, 0.09);
+  --glass-blur: blur(14px) saturate(125%);
+  --radius: 10px;
+  --radius-sm: 7px;
+
+  --font-display: "Space Grotesk", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --t-fast: 160ms;
+  --t-med: 320ms;
+  --t-slow: 520ms;
+
+  --gutter: clamp(14px, 2.2vw, 28px);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Spectra">
+  <title>Spectra</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#111824"/>
+      <stop offset="1" stop-color="#080B10"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="20" y1="24" x2="108" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#38E8FF"/>
+      <stop offset="1" stop-color="#A98BFF"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="64" cy="75" r="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#38E8FF" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#38E8FF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="core" cx="62.5" cy="73.5" r="8" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.5" stop-color="#C6F8FF"/>
+      <stop offset="1" stop-color="#38E8FF"/>
+    </radialGradient>
+    <radialGradient id="ble" cx="83" cy="59" r="7" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F1EBFF"/>
+      <stop offset="0.45" stop-color="#A98BFF"/>
+      <stop offset="1" stop-color="#A98BFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="128" height="128" rx="28" fill="url(#tile)"/>
+  <rect x="0.75" y="0.75" width="126.5" height="126.5" rx="27.25" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="1.5"/>
+
+  <!-- the house -->
+  <path d="M28 61 L64 31 L100 61 V95 Q100 101 94 101 H34 Q28 101 28 95 Z"
+        fill="none" stroke="url(#edge)" stroke-width="6" stroke-linejoin="round"/>
+
+  <!-- a Wi-Fi device: orb with RSSI rings -->
+  <circle cx="64" cy="75" r="30" fill="url(#halo)"/>
+  <circle cx="64" cy="75" r="19.5" fill="none" stroke="#38E8FF" stroke-opacity="0.32" stroke-width="2"/>
+  <circle cx="64" cy="75" r="12.5" fill="none" stroke="#38E8FF" stroke-opacity="0.7" stroke-width="2"/>
+  <circle cx="64" cy="75" r="6.5" fill="url(#core)"/>
+
+  <!-- a Bluetooth device -->
+  <circle cx="83" cy="59" r="7" fill="url(#ble)"/>
+  <circle cx="83" cy="59" r="2.6" fill="#F4F0FF"/>
+</svg>

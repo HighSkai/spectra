@@ -1,0 +1,35 @@
+# scene data (videos, scans, training output, web assets) - large and private
+scenes/
+
+# python
+.venv/
+.venv-train/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+
+# node
+node_modules/
+
+# third-party checkouts (gsplat is cloned by setup-train.ps1)
+capture/third_party/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Phase 3
+backend/data/
+data/
+.env
+deploy/mosquitto/passwd
+viewer/.env.local
+
+# build output
+viewer/dist/
+dist/
+
+# local Claude Code settings
+.claude/settings.local.json

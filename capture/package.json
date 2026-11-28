@@ -1,0 +1,10 @@
+{
+  "name": "spectra-capture-tools",
+  "private": true,
+  "description": "Node CLI tools used by the Spectra capture pipeline (mesh + splat web compression).",
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "@playcanvas/splat-transform": "3.12.0",
+    "gltfpack": "1.3.0"
+  }
+}

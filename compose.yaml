@@ -1,0 +1,42 @@
+# Spectra on the EliteBook: the backend (with the built viewer) and Mosquitto for the ESPresense nodes.
+#   cp .env.example .env     # then set SPECTRA_SUBNET and the passwords
+#   docker compose up -d --build
+name: spectra
+
+services:
+  spectra:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: spectra:latest
+    restart: unless-stopped
+    # Host networking: ARP, DHCP broadcasts, mDNS and SSDP only work on the LAN itself, not on a Docker bridge.
+    network_mode: host
+    env_file: .env
+    environment:
+      SPECTRA_MQTT_HOST: 127.0.0.1
+    volumes:
+      - ./data:/data
+      - ./scenes:/scenes
+    # Only what discovery needs: raw ARP frames, UDP port 67 for listening to DHCP broadcasts, and writing
+    # your scene files (owned by your user) when you save rooms.
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, NET_BIND_SERVICE, DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    depends_on: [mosquitto]
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./deploy/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./deploy/mosquitto/acl:/mosquitto/config/acl:ro
+      - ./deploy/mosquitto/passwd:/mosquitto/config/passwd:ro
+      - mosquitto-data:/mosquitto/data
+
+volumes:
+  mosquitto-data:
