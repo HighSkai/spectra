@@ -122,23 +122,24 @@ Spectra is built in three phases, each working on its own before the next starts
 ## How it works
 
 ```mermaid
-flowchart LR
-  subgraph capture["1 · Capture (once, on a GPU PC)"]
+flowchart TB
+  subgraph capture["1 · Capture (once)"]
     lidar["LiDAR scan"] --> pipe["spectra-capture<br/>mesh · COLMAP · gsplat · align"]
     video["Video walkthrough"] --> pipe
   end
   pipe --> scene[("Scene<br/>mesh.glb · splat.spz · scene.json")]
 
-  subgraph home["3 · Home server (Docker, host network)"]
+  nodes["ESP32 nodes<br/>ESPresense"] -- "RSSI over MQTT" --> broker
+
+  subgraph home["3 · Home server (Docker)"]
     wifi["Wi-Fi discovery<br/>ARP · DHCP · mDNS · SSDP"] --> hub["spectra-server<br/>FastAPI · SQLite"]
     broker["Mosquitto"] --> hub
     netpulse["NetPulse<br/>CSV + webhook"] --> hub
     hub <--> sinkhole["Sinkhole<br/>DNS stats + block"]
   end
 
-  nodes["ESP32 nodes<br/>ESPresense"] -- "RSSI over MQTT" --> broker
   scene --> hub
-  hub -- "REST + WebSocket" --> viewer["2 · Viewer<br/>React · three.js · Spark"]
+  hub -- "REST + WebSocket" --> viewer["2 · Viewer in the browser<br/>React · three.js · Spark"]
 ```
 
 Every part shares one world frame: **Y-up, right-handed, metres, ground floor at y = 0, walls aligned to X/Z**. Device
