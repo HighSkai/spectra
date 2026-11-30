@@ -1,8 +1,0 @@
-# The nodes publish their reports and read their own settings.
-user espresense
-topic readwrite espresense/#
-topic readwrite homeassistant/#
-
-# Spectra only ever reads: it can't change a node's settings even by mistake.
-user spectra
-topic read espresense/#

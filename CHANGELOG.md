@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.4.0 (2026-11-30)
+
+Spectra is now a local scan-and-measure application. It needs an iPhone to capture and one computer to process,
+view and measure; there is no server or always-on machine any more.
+
+### Removed
+
+- The live device layer: Wi-Fi discovery, ESPresense Bluetooth positioning, NetPulse and Sinkhole integrations, the
+  FastAPI backend, Docker Compose and Mosquitto. They remain in the git history and the v0.3.0 release.
+- Rooms, the minimap, the compass, the scan-line transition, bloom and the phone touch controls.
+
+### Added
+
+- **The Spectra app** (`spectra`): a native window (pywebview on Edge WebView2) around a local server bound to
+  127.0.0.1, with a per-launch session token, a Host check, and file writes only to paths chosen in a save dialog.
+  Start screen with recent projects and thumbnails; projects in `Documents\Spectra`; deleting moves to `.trash`.
+- **Posed capture import** (`spectra-capture import`): 3d Scanner App "All Data" and nerfstudio `transforms.json`;
+  matrix layout and camera axes detected from the data; sharp-frame selection; LiDAR point cloud; registration to the
+  mesh (rigid ICP + point-to-plane); a COLMAP dataset in the world frame.
+- **Training on phone poses** in metres (`--no-normalize-world-space`), so the splat needs no alignment.
+- **Background processing** with progress, logs, cancel and re-run, one step per subprocess.
+- **The workspace**, rebuilt in an image-editor / CAD style: menu bar, options bar, tool strip, Layers /
+  Measurements / Properties / Process panels, status bar with cursor coordinates, view cube, section box, splat /
+  mesh / both / x-ray display, standard views, orbit at cursor.
+- **Measuring**: distance, path, area, angle, height, wall to wall (plane to plane) and point. Fitted-surface, edge
+  and corner snapping by plane fitting; axis lock; live dimensions; decluttered labels; scale calibration; a ±
+  uncertainty on every value; units from millimetres to feet and inches; undo/redo; autosave; CSV/JSON export; PNG
+  screenshots.
+- `setup.ps1` installs everything and adds a Spectra shortcut; `spectra-capture demo-capture` writes a synthetic
+  phone export for trying the import.
+- New logo, icon, banner and screenshots.
+
+### Fixed
+
+- gsplat's trainer couldn't read COLMAP models on Windows (its pycolmap fork unpacks 8-byte counts as 4-byte
+  `struct` "L", and builds `np.uint64(-1)`, which numpy 2 rejects). `train` now patches the training venv's copy.
+
+### Tests
+
+60 passing: 36 capture and app (pytest), 24 workspace (vitest).
+
 ## 0.3.0 (2026-11-28)
 
 The first tagged release, covering all three phases. Everything below has been tested against the synthetic demo house

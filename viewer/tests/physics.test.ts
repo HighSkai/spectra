@@ -2,7 +2,6 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { describe, expect, it } from "vitest";
 import { Collider, DEFAULT_WALK, WalkBody } from "../src/lib/collision";
-import { sliceAtHeight } from "../src/lib/floorplan";
 
 /** 4 m x 4 m room (x, z in [-2, 2]), 2.7 m tall, single-sided walls like a scan, with a 0.2 m step by the +x wall. */
 function room(): THREE.BufferGeometry {
@@ -60,15 +59,5 @@ describe("walk physics", () => {
   it("knows where a body fits", () => {
     expect(collider.fits(new THREE.Vector3(0, 0, 0))).toBe(true);
     expect(collider.fits(new THREE.Vector3(1.95, 0, 0))).toBe(false); // inside the wall's radius
-  });
-
-  it("slices a floor plan at wall height", () => {
-    const g = room();
-    const seg = sliceAtHeight(g.attributes.position.array as Float32Array, null, 1.1);
-    expect(seg.length / 4).toBeGreaterThanOrEqual(4);
-    for (let i = 0; i < seg.length; i += 2) {
-      const onWall = Math.abs(Math.abs(seg[i]) - 2) < 1e-4 || Math.abs(Math.abs(seg[i + 1]) - 2) < 1e-4;
-      expect(onWall).toBe(true);
-    }
   });
 });

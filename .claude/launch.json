@@ -2,7 +2,22 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "viewer",
+      "name": "spectra-app",
+      "runtimeExecutable": "capture/.venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "-m",
+        "spectra_capture.app",
+        "--dev",
+        "--no-open",
+        "--port",
+        "47821",
+        "--projects",
+        "scenes/dev-projects"
+      ],
+      "port": 47821
+    },
+    {
+      "name": "viewer-dev",
       "runtimeExecutable": "npm",
       "runtimeArgs": [
         "--prefix",
@@ -11,29 +26,6 @@
         "dev"
       ],
       "port": 5173
-    },
-    {
-      "name": "viewer-live",
-      "runtimeExecutable": "npm",
-      "runtimeArgs": [
-        "--prefix",
-        "viewer",
-        "run",
-        "dev:live"
-      ],
-      "port": 5173
-    },
-    {
-      "name": "backend-sim",
-      "runtimeExecutable": "backend/.venv/Scripts/python.exe",
-      "runtimeArgs": [
-        "-m",
-        "spectra_server",
-        "--sim",
-        "--data",
-        "backend/data"
-      ],
-      "port": 8420
     }
   ]
 }

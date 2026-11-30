@@ -1,17 +1,30 @@
-# Spectra Phase 1: capture pipeline
+# Spectra processing pipeline
 
-This pipeline turns a **LiDAR phone scan** and a **video walkthrough** of the house into web-ready assets that share one coordinate frame:
+`spectra_capture` is the engine behind the Spectra app: it turns a phone scan into a project folder the workspace
+opens. The app runs these steps in the background, and every step is also a `spectra-capture` command you can run
+yourself. There are three routes in:
 
 ```
-LiDAR export (.glb/.obj/.ply) ──► mesh ──► world/mesh_world.glb ─────────────┐
-                                                                             ├─► align ──► web ──► web/scene.json
-video(s) ──► frames ──► colmap ──► train (gsplat, RTX 5060) ──► splat.ply ───┘                    mesh.glb, collision.glb
-                                                                                                  splat_high.spz, splat_low.spz
+Posed capture (recommended):  import -> train -> align --check -> web
+  photos + LiDAR depth + ARKit poses + mesh, from one scan (3d Scanner App "All Data", or a transforms.json)
+
+LiDAR mesh only:              mesh -> web                    (measuring, no splat)
+
+Mesh + video:                 mesh -> frames -> colmap -> train -> align --auto -> web
+  a LiDAR mesh plus a separate walkthrough video; COLMAP solves the video's poses
 ```
 
-**World frame** (used by every later phase, including device positions): Y-up, right-handed, meters. The ground floor sits at `y = 0` and the footprint is centred on the origin. Walls are rotated onto the X/Z axes, with the long side of the house along X. The LiDAR mesh defines this frame, and the splat gets a similarity transform (scale + rotation + translation) into it.
+**World frame** (used by everything, including measurements): Y-up, right-handed, metres. The ground floor sits at
+`y = 0` and the footprint is centred on the origin. Walls are rotated onto the X/Z axes, with the long side along X.
+The LiDAR mesh defines this frame. Posed captures are registered to it at import; a splat from the video route gets a
+similarity transform (scale + rotation + translation) into it.
 
-## Setup (Windows, run on the G14)
+The package also holds the app itself (`spectra_capture.app`: the window, the local server, projects and jobs); see
+the [main README](../README.md).
+
+## Setup (Windows)
+
+The root `setup.ps1` does everything below except training. Details:
 
 ### 1. Capture tools (Python + Node)
 
@@ -82,14 +95,46 @@ spectra-capture status --scene demo
 
 `--scene demo` resolves to `<repo>/scenes/demo`. Any value containing a path separator is used as a folder path instead.
 
-## Capturing your house
+## Posed capture (recommended)
+
+```powershell
+spectra-capture import --scene C:\Scans\living-room --input "Living room.zip" [--mesh "Living room.obj"]
+spectra-capture train  --scene C:\Scans\living-room --preset quick      # needs .venv-train (setup-train.ps1)
+spectra-capture align  --scene C:\Scans\living-room --check --no-icp
+spectra-capture web    --scene C:\Scans\living-room
+```
+
+`import` copies (or unzips) the export into `raw/capture/`, so the project doesn't depend on the phone export staying
+where it was. Then it:
+
+1. **Reads the frames.** 3d Scanner App: `frame_NNNNN.jpg` + `frame_NNNNN.json` (`cameraPoseARFrame`, `intrinsics`),
+   `depth_NNNNN.png` (16-bit millimetres) and `conf_NNNNN.png`. nerfstudio: `transforms.json` with `fl_x/fl_y/cx/cy`,
+   a `transform_matrix` per frame and an optional `depth_file_path`.
+2. **Checks the conventions against the data.** Row- vs column-major comes from where the (0, 0, 0, 1) row sits.
+   OpenGL vs OpenCV camera axes come from projecting each photo's LiDAR depth into a neighbouring photo: only the
+   right convention makes them agree. The median disagreement is logged ("photos agree on depth to 0.5 cm").
+3. **Brings the mesh into the world frame** (as `mesh` does), finding it inside the export if it isn't given.
+4. **Picks frames**: sharp ones that each add a viewpoint (at least 4 cm or 4 degrees from the last), at most 600.
+5. **Builds a LiDAR point cloud** (high-confidence depth, 1.5 cm voxels, coloured from the photos) to start the splat.
+6. **Registers the photos to the mesh.** The mesh normally shares ARKit's frame, so a rigid ICP and then a
+   point-to-plane refinement are enough. If not, it falls back to the automatic search used for video captures.
+7. **Writes a COLMAP dataset** in `posed/` (`images/`, `sparse/0/{cameras,images,points3D}.bin`, pinhole cameras),
+   already in the world frame.
+
+`train` then uses `posed/` with `--no-normalize-world-space`, so the splat comes out in metres and in place: no
+alignment search, no scale estimate. `align --check --no-icp` only records how well it fits.
+
+To try it without a phone, `spectra-capture demo-capture --scene x --output export` writes a synthetic export of the
+demo house (photos, depth, poses and `export.obj`) that `import` reads like a real one.
+
+## Capturing for the other routes
 
 ### LiDAR scan (mesh)
 
-- Use Polycam (LiDAR mode) or Scaniverse on a LiDAR iPhone or iPad. **Export GLB** (glTF is Y-up and in meters, so nothing has to be guessed). OBJ and PLY also work: `mesh` detects the up axis and units, and `--up` / `--units` override it.
+- Any LiDAR app's mesh export works (Polycam, Scaniverse, 3d Scanner App). **GLB** is easiest (glTF is Y-up and in metres, so nothing has to be guessed). OBJ and PLY also work: `mesh` detects the up axis and units, and `--up` / `--units` override it.
 - Scan **all floors in one session** if you can, so they share a frame. Separate scans per floor would need aligning to each other first (see *What's next*).
-- Turn the lights on, move slowly, and include the floor and ceiling edges. The floor and ceiling heights are detected from the mesh and drive the viewer's floor selector and dollhouse cutaway.
-- Textures aren't needed. Mesh mode is the blueprint look, and the splat supplies the photo-real look.
+- Turn the lights on, move slowly, and include the floor and ceiling edges. The floor and ceiling heights are detected from the mesh and drive the section box's "cut above this floor".
+- Textures aren't needed: measuring uses the geometry, and the splat supplies the photoreal look.
 
 ### Video walkthrough (splat)
 
@@ -185,8 +230,8 @@ When a tier is over budget it's reduced with splat-transform's adaptive decimati
   "bounds": { "min": [-6.0, 0.0, -4.0], "max": [6.0, 5.6, 4.0] },
   "floors": [ { "id": 0, "name": "Ground floor", "elevation": 0.0, "ceiling": 2.7, "area": 96.0 },
               { "id": 1, "name": "Floor 1", "elevation": 3.0, "ceiling": 5.6, "area": 93.4 } ],
-  "rooms": [],                       // filled in Phase 2 (room editor); preserved across re-runs
   "assets": {
+    "measure":   { "url": "../world/mesh_world.glb", "triangles": 1200000, "bytes": 0 },  // full resolution, for measuring
     "mesh":      { "url": "mesh.glb", "triangles": 250000, "bytes": 0, "compression": "EXT_meshopt_compression" },
     "collision": { "url": "collision.glb", "triangles": 40000, "bytes": 0 },
     "splats": [ { "id": "high", "url": "splat_high.spz", "count": 1000000, "shDegree": 1, "bytes": 0, "format": "spz-v3" },
@@ -196,7 +241,7 @@ When a tier is over budget it's reduced with splat-transform's adaptive decimati
 }
 ```
 
-Floor names and rooms you edit in `scene.json` are kept when `web` is re-run.
+Floor names you edit in `scene.json` are kept when `web` is re-run. `measure` points at the full-resolution world mesh: the workspace measures on it, never on the simplified `mesh.glb`.
 
 ## Troubleshooting
 
@@ -216,28 +261,25 @@ Floor names and rooms you edit in `scene.json` are kept when `web` is re-run.
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-The 23 tests cover:
+The 36 tests cover:
 
-- SH rotation (exact to 1e-9 for degrees 1-3)
-- covariance transforms and quaternion maths
-- gsplat-compatible PLY layout
-- unit and up-axis detection, and floor detection
+- posed import against ground truth: camera positions to 2 mm, registration under 3 mm rms, both matrix layouts,
+  zip exports, re-runs, wrong-axis detection, a missing mesh, and zip entries that try to escape the project
+- the COLMAP model gsplat reads, the pycolmap Windows fix, and training on phone poses in metres
+- the app server: token, cookie and Host checks, which project files may be served, measurement validation,
+  background jobs, writing only to paths chosen in a save dialog, moving projects to the trash
+- SH rotation (exact to 1e-9 for degrees 1-3), covariance transforms and quaternion maths
+- gsplat-compatible PLY layout, unit and up-axis detection, floor detection
 - auto and point-pair alignment against ground truth
 - frame extraction with mixed portrait/landscape clips
 - the full web build, including decoding the `.spz` output
-- the COLMAP and trainer command lines
 
 ## Not verified yet
 
-- **COLMAP and gsplat training haven't run on real data.** COLMAP isn't installed on this machine yet, and the dGPU is switched off. The command lines were checked against gsplat's own benchmark scripts and source, and the trainer wrapper drops any flag the installed gsplat version doesn't recognise. The first real run is still the actual test.
-- **The alignment thresholds were tuned on synthetic data.** Real splats are noisier than the demo, so expect a lower fitness percentage for the same visual quality.
-
-## What's next
-
-- Phase 2 (the viewer) is built: see [`../viewer/README.md`](../viewer/README.md). Running the demo house in Spark confirmed that the aligned, SH-rotated `.spz` sits exactly on the mesh.
-- Phase 3 (devices + backend) is built: see [`../backend/README.md`](../backend/README.md). It reads rooms and floors from the same `scene.json`, so draw your rooms before placing ESPresense nodes.
-- Demo rooms come from `scripts/demo_rooms.py`. For real scenes, draw rooms with the viewer's room editor.
-- Capture follow-ups:
-  - per-floor scan merging (align scan B to scan A with the same ICP)
-  - precomputed feature edges for very dense scans
-  - Spark `.rad` LoD streaming for very large splats
+- **Real exports and real training.** The posed importer follows the documented 3d Scanner App and nerfstudio
+  layouts and was tested on synthetic exports. gsplat and COLMAP haven't run on this machine (no training venv, dGPU
+  in Eco mode). The dataset was loaded with gsplat's own COLMAP reader, after the fix below.
+- **The pycolmap fix.** gsplat's trainer reads COLMAP models with a pycolmap fork that unpacks 8-byte counts with
+  `struct` "L", which is 4 bytes on Windows, so it can't read any binary model there. `train` patches the training
+  venv's copy before each run (see `PYCOLMAP_FIXES` in `train.py`).
+- **Alignment thresholds** for the video route were tuned on synthetic data; real splats are noisier.

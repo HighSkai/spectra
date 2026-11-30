@@ -1,108 +1,121 @@
-import { useThree } from "@react-three/fiber";
-import type { SplatMesh } from "@sparkjsdev/spark";
-import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type * as THREE from "three";
-import { markerPositions, telemetry, touchInput, view } from "../lib/live";
-import { useLive } from "../live/store";
-import { QUALITY } from "../lib/quality";
-import { useStore } from "../state/store";
-import type { SceneManifest } from "../types";
+/** Everything inside the canvas. */
+import { Grid } from "@react-three/drei";
+import { useFrame, useThree } from "@react-three/fiber";
+import { Suspense, useEffect, useMemo, useRef } from "react";
+import * as THREE from "three";
+import { api } from "../api";
+import { liveCamera } from "../lib/live";
+import { useApp } from "../state/app";
+import { useMeasure } from "../state/measure";
+import { useView } from "../state/view";
 import { CollisionLoader } from "./CollisionLoader";
-import { DeviceMarkers } from "./DeviceMarkers";
-import { Effects, PerfWatch } from "./Effects";
-import { FloorGrids, House, ScanPlane } from "./House";
-import { COLORS } from "./materials";
+import { MeasurementsLayer } from "./Measurements";
+import { Model } from "./Model";
 import { OrbitNav } from "./OrbitNav";
-import { RoomOverlays } from "./RoomOverlays";
+import { Picker } from "./Picker";
 import { SparkLayer, Splats } from "./Splats";
-import { TransitionDriver } from "./TransitionDriver";
 import { WalkNav } from "./WalkNav";
 
-function pickTier(m: SceneManifest, wanted: "low" | "high") {
-  const tiers = m.assets.splats ?? [];
-  return tiers.find((t) => t.id === wanted) ?? tiers.find((t) => t.id === "low") ?? tiers[0];
+export const VIEWPORT_BG = "#232323";
+
+function SectionBoxLines() {
+  const section = useView((s) => s.section);
+  const geom = useMemo(() => {
+    const b = new THREE.Box3(new THREE.Vector3(...section.min), new THREE.Vector3(...section.max));
+    return new THREE.EdgesGeometry(new THREE.BoxGeometry(...b.getSize(new THREE.Vector3()).toArray()));
+  }, [section.min, section.max]);
+  if (!section.enabled) return null;
+  const c = section.min.map((v, i) => (v + section.max[i]) / 2) as [number, number, number];
+  return (
+    <lineSegments geometry={geom} position={c} renderOrder={25}>
+      <lineBasicMaterial color="#ff9f1a" transparent opacity={0.8} depthTest={false} />
+    </lineSegments>
+  );
 }
 
-/** Rendered inside the Suspense boundary, so it mounts only once the mesh + collider have loaded. */
-function MeshReady() {
-  const setLoad = useStore((s) => s.setLoad);
-  useEffect(() => setLoad({ mesh: 1 }), [setLoad]);
+function Stats() {
+  const acc = useRef({ t: 0, n: 0 });
+  useFrame(({ camera }, dt) => {
+    liveCamera.view.copy(camera.matrixWorldInverse);
+    const a = acc.current;
+    a.t += dt;
+    a.n++;
+    if (a.t >= 0.5) {
+      useView.setState({ fps: Math.round(a.n / a.t) });
+      a.t = 0;
+      a.n = 0;
+    }
+  });
+  return null;
+}
+
+/** Save a thumbnail for the start screen once the scene has drawn. */
+function Thumbnail() {
+  const gl = useThree((s) => s.gl);
+  const ready = useView((s) => s.load.mesh >= 1 && (s.load.splatState === "ready" || !s.manifest?.assets.splats?.length));
+  useEffect(() => {
+    if (!ready) return;
+    const t = setTimeout(() => {
+      const id = useApp.getState().projectId;
+      if (!id) return;
+      const src = gl.domElement;
+      const c = document.createElement("canvas");
+      const w = 480;
+      c.width = w;
+      c.height = Math.round((w * 3) / 4);
+      const ctx = c.getContext("2d")!;
+      const sw = Math.min(src.width, (src.height * 4) / 3);
+      const sh = (sw * 3) / 4;
+      ctx.drawImage(src, (src.width - sw) / 2, (src.height - sh) / 2, sw, sh, 0, 0, c.width, c.height);
+      c.toBlob((b) => b && void api.thumbnail(id, b).catch(() => undefined), "image/jpeg", 0.85);
+    }, 2500);
+    return () => clearTimeout(t);
+  }, [ready, gl]);
   return null;
 }
 
 export function SceneRoot() {
-  const manifest = useStore((s) => s.manifest)!;
-  const baseUrl = useStore((s) => s.baseUrl);
-  const quality = useStore((s) => s.quality);
-  const navMode = useStore((s) => s.navMode);
-  const viewMode = useStore((s) => s.viewMode);
-  const collider = useStore((s) => s.collider);
-  const meshLoaded = useStore((s) => s.load.mesh >= 1);
-  const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
+  const manifest = useView((s) => s.manifest)!;
+  const baseUrl = useView((s) => s.baseUrl);
+  const layers = useView((s) => s.layers);
+  const nav = useView((s) => s.nav);
+  const collider = useView((s) => s.collider);
   const r3f = useThree();
+  const a = manifest.assets;
+  const tier = a.splats?.find((t) => t.id === "high") ?? a.splats?.[0];
+  const meshUrl = a.measure?.url ?? a.mesh?.url;
+  const floorY = manifest.floors[0]?.elevation ?? manifest.bounds?.min[1] ?? 0;
 
-  useEffect(() => {
-    view.camera = camera;
-    view.width = r3f.size.width;
-    view.height = r3f.size.height;
-  }, [camera, r3f.size.width, r3f.size.height]);
-
-  // Dev-only bridge for automated checks: step frames deterministically, read state.
+  // Dev-only bridge for automated checks.
   useEffect(() => {
     if (!import.meta.env.DEV) return;
-    (window as unknown as Record<string, unknown>).__spectra = { store: useStore, live: useLive, markerPositions, r3f, splatRef, telemetry,
-      touchInput };
+    (window as unknown as Record<string, unknown>).__spectra = { view: useView, measure: useMeasure, app: useApp, r3f };
   }, [r3f]);
-  const houseRef = useRef<THREE.Group>(null);
-  const splatRef = useRef<SplatMesh | null>(null);
-  const planeRef = useRef<THREE.Mesh>(null);
-  const [ready, setReady] = useState(false);
-  const [preload, setPreload] = useState(false);
-
-  // Start far out so the first orbit glide doubles as an intro.
-  useLayoutEffect(() => {
-    const b = manifest.bounds;
-    if (b) {
-      const cx = (b.min[0] + b.max[0]) / 2;
-      const cz = (b.min[2] + b.max[2]) / 2;
-      const size = Math.max(b.max[0] - b.min[0], b.max[2] - b.min[2], 4);
-      camera.position.set(cx + size * 1.4, b.max[1] + size * 1.6, cz + size * 1.9);
-      camera.lookAt(cx, b.min[1], cz);
-      camera.far = Math.max(200, size * 12);
-      camera.updateProjectionMatrix();
-    }
-    setReady(true);
-  }, [manifest, camera]);
-
-  // Load the splat in the background once the mesh is up, so the first transition is instant.
-  useEffect(() => {
-    if (!meshLoaded) return;
-    const t = setTimeout(() => setPreload(true), 1200);
-    return () => clearTimeout(t);
-  }, [meshLoaded]);
-
-  const tier = pickTier(manifest, QUALITY[quality].splatTier);
-  const wantSplat = !!tier && (preload || viewMode === "splat");
-  const a = manifest.assets;
 
   return (
     <>
-      <color attach="background" args={[COLORS.bg]} />
+      <color attach="background" args={[VIEWPORT_BG]} />
+      <ambientLight intensity={0.55} />
+      <hemisphereLight args={["#ffffff", "#666666", 1.3]} />
+      <directionalLight position={[6, 12, 4]} intensity={1.6} />
+      <directionalLight position={[-5, 4, -6]} intensity={0.5} />
       <Suspense fallback={null}>
-        {a.mesh && <House url={baseUrl + a.mesh.url} meshRef={houseRef} />}
-        {a.collision && <CollisionLoader url={baseUrl + a.collision.url} />}
-        <MeshReady />
+        {meshUrl && <Model url={new URL(meshUrl, location.origin + baseUrl).pathname} />}
       </Suspense>
-      <FloorGrids />
-      <ScanPlane planeRef={planeRef} />
+      <Suspense fallback={null}>{a.collision && <CollisionLoader url={baseUrl + a.collision.url} />}</Suspense>
       <SparkLayer />
-      {wantSplat && <Splats url={baseUrl + tier.url} splatRef={splatRef} />}
-      <TransitionDriver houseRef={houseRef} splatRef={splatRef} planeRef={planeRef} />
-      {ready && (navMode === "walk" && collider ? <WalkNav /> : <OrbitNav />)}
-      <RoomOverlays />
-      <DeviceMarkers />
-      <Effects />
-      <PerfWatch />
+      {tier && <Splats url={baseUrl + tier.url} visible={layers.splat} />}
+      {layers.grid && (
+        <Grid position={[0, floorY - 0.002, 0]} infiniteGrid cellSize={0.1} sectionSize={1} cellThickness={0.6}
+              sectionThickness={1} cellColor="#363636" sectionColor="#4a4a4a" fadeDistance={45} fadeStrength={1.6}
+              followCamera={false} />
+      )}
+      <SectionBoxLines />
+      {nav === "walk" && collider ? <WalkNav /> : <OrbitNav />}
+      <Picker />
+      <MeasurementsLayer />
+      <Stats />
+      <Thumbnail />
     </>
   );
 }

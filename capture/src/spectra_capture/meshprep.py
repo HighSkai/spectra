@@ -240,6 +240,27 @@ def save_world_mesh(mesh: trimesh.Trimesh, info: MeshNormalization, glb_path: Pa
     json_path.write_text(json.dumps(info.to_json(), indent=2), encoding="utf-8")
 
 
+def build_world_mesh(paths, src: Path, up: str = "auto", units: str = "auto",
+                     square: bool = True) -> tuple[trimesh.Trimesh, MeshNormalization]:
+    """Load a LiDAR export, bring it into the world frame, report it, and save world/mesh_world.*."""
+    log.step(f"Loading {src.name}")
+    mesh = load_mesh(src)
+    log.info(f"{len(mesh.faces):,} triangles, {len(mesh.vertices):,} vertices")
+    world, info = normalize_mesh(mesh, str(src), up=up, units=units, square=square,
+                                 is_gltf=src.suffix.lower() in (".glb", ".gltf"))
+    log.info(f"up axis {info.up} (confidence {info.up_confidence:.1f}), units {info.units}, "
+             f"wall alignment {info.yaw_deg:.1f} deg")
+    log.info(floors_summary(info.floors))
+    size = np.array(info.bounds[1]) - np.array(info.bounds[0])
+    log.info(f"size {size[0]:.2f} x {size[1]:.2f} x {size[2]:.2f} m (x, y, z), area {info.area_m2:.0f} m^2")
+    warn = story_height_warning(info.floors)
+    if warn:
+        log.warn(warn)
+    save_world_mesh(world, info, paths.world_mesh_glb, paths.world_mesh_ply, paths.world_info)
+    log.ok(f"world mesh: {paths.world_mesh_glb}")
+    return world, info
+
+
 def story_height_warning(floors: list[Floor]) -> str | None:
     h = floors[0].ceiling - floors[0].elevation
     if not (1.9 <= h <= 4.5):

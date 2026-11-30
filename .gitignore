@@ -1,4 +1,4 @@
-# scene data (videos, scans, training output, web assets) - large and private
+# scene and project data (scans, training output, web assets) - large and private
 scenes/
 
 # python
@@ -20,11 +20,8 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Phase 3
-backend/data/
-data/
+# local settings
 .env
-deploy/mosquitto/passwd
 viewer/.env.local
 
 # build output

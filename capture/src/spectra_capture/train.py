@@ -47,7 +47,7 @@ def default_gsplat() -> Path:
 
 def build_command(python: Path, trainer: Path, data_dir: Path, result_dir: Path, preset: str,
                   cap_max: int | None = None, sh_degree: int | None = None, max_steps: int | None = None,
-                  viewer: bool = False, extra: list[str] | None = None) -> list[str]:
+                  viewer: bool = False, extra: list[str] | None = None, metric: bool = False) -> list[str]:
     p = dict(PRESETS[preset])
     for k, v in (("cap_max", cap_max), ("sh_degree", sh_degree), ("max_steps", max_steps)):
         if v is not None:
@@ -62,7 +62,22 @@ def build_command(python: Path, trainer: Path, data_dir: Path, result_dir: Path,
            "--packed", "--disable_video"]
     if not viewer:
         cmd.append("--disable_viewer")
+    if metric:
+        # Posed captures are already in the world frame (metres): train there, so the splat needs
+        # no alignment afterwards and lines up with the LiDAR mesh exactly.
+        cmd.append("--no-normalize-world-space")
     return cmd + list(extra or [])
+
+
+def dataset_for(paths: ScenePaths, source: str = "auto") -> tuple[Path, bool]:
+    """(training data dir, already metric/world-frame?) - the phone's poses win over COLMAP's."""
+    posed_ok = (paths.posed_sparse / "images.bin").exists() and paths.posed_images.exists()
+    colmap_ok = (paths.colmap_undistorted / "sparse").exists()
+    if source == "posed" or (source == "auto" and posed_ok):
+        return paths.posed, True
+    if source == "colmap" or (source == "auto" and colmap_ok):
+        return paths.colmap_undistorted, False
+    return (paths.posed, True) if posed_ok else (paths.colmap_undistorted, False)
 
 
 def _norm(flag: str) -> str:
@@ -121,6 +136,42 @@ def msvc_environment() -> dict[str, str] | None:
     return env or None
 
 
+# gsplat's trainer reads COLMAP models with a fork of pycolmap that unpacks 8-byte counts with
+# struct "L", which is 4 bytes on Windows ("unpack requires a buffer of 4 bytes"), and builds
+# np.uint64(-1), which numpy 2 rejects. Its text-format reader is Python 2 code, so binary it is.
+PYCOLMAP_FIXES = [
+    ("struct.unpack('L', f.read(8))", "struct.unpack('<Q', f.read(8))"),
+    ("struct.unpack('IiLL', f.read(24))", "struct.unpack('<iiQQ', f.read(24))"),
+    ("struct.pack('L',", "struct.pack('<Q',"),
+    ("struct.Struct('IiLL')", "struct.Struct('<iiQQ')"),
+    ("np.uint64(-1)", "np.uint64(2**64 - 1)"),
+]
+
+
+def patch_pycolmap_source(text: str) -> tuple[str, int]:
+    n = 0
+    for old, new in PYCOLMAP_FIXES:
+        n += text.count(old)
+        text = text.replace(old, new)
+    return text, n
+
+
+def patch_pycolmap(python: Path) -> None:
+    """Apply PYCOLMAP_FIXES to the training venv's pycolmap (idempotent)."""
+    rc, out = capture_output([python, "-c", "import importlib.util as u; s = u.find_spec('pycolmap'); "
+                                            "print(s.origin if s else '')"])
+    origin = out.strip().splitlines()[-1] if rc == 0 and out.strip() else ""
+    if not origin:
+        return
+    f = Path(origin).parent / "scene_manager.py"
+    if not f.exists():
+        return
+    text, n = patch_pycolmap_source(f.read_text(encoding="utf-8"))
+    if n:
+        f.write_text(text, encoding="utf-8")
+        log.info(f"patched pycolmap for Windows / numpy 2 ({n} fixes in {f.name})")
+
+
 def latest_ply(result_dir: Path) -> Path | None:
     plys = sorted((result_dir / "ply").glob("point_cloud_*.ply"),
                   key=lambda p: int(re.findall(r"\d+", p.stem)[-1]))
@@ -130,11 +181,11 @@ def latest_ply(result_dir: Path) -> Path | None:
 def train(paths: ScenePaths, *, preset: str = "8gb", python: Path | None = None,
           gsplat_dir: Path | None = None, cap_max: int | None = None, sh_degree: int | None = None,
           max_steps: int | None = None, viewer: bool = False, extra: list[str] | None = None,
-          dry_run: bool = False) -> Path | None:
+          source: str = "auto", dry_run: bool = False) -> Path | None:
     python = python or default_python()
     gsplat_dir = gsplat_dir or default_gsplat()
     trainer = gsplat_dir / "examples" / "simple_trainer.py"
-    data_dir = paths.colmap_undistorted
+    data_dir, metric = dataset_for(paths, source)
     if not dry_run:
         if not python.exists():
             raise ToolError(f"training python not found at {python} - run scripts/setup-train.ps1 "
@@ -142,11 +193,13 @@ def train(paths: ScenePaths, *, preset: str = "8gb", python: Path | None = None,
         if not trainer.exists():
             raise ToolError(f"{trainer} not found - run scripts/setup-train.ps1 or pass --gsplat-dir")
         if not (data_dir / "images").exists() or not (data_dir / "sparse").exists():
-            raise ToolError(f"{data_dir} has no images/ + sparse/ - run `spectra-capture colmap` first")
+            raise ToolError(f"{data_dir} has no images/ + sparse/ - import a posed capture or run "
+                            "`spectra-capture colmap` first")
+    log.info(f"training data: {data_dir}" + (" (phone poses, world frame)" if metric else " (COLMAP poses)"))
 
     result_dir = paths.train_results
     cmd = build_command(python, trainer, data_dir, result_dir, preset, cap_max, sh_degree, max_steps,
-                        viewer, extra)
+                        viewer, extra, metric=metric)
     env = dict(os.environ)
     if not dry_run:
         msvc = msvc_environment()
@@ -155,6 +208,7 @@ def train(paths: ScenePaths, *, preset: str = "8gb", python: Path | None = None,
             log.info("using the Visual Studio x64 build environment for CUDA kernel compilation")
         env.setdefault("DISTUTILS_USE_SDK", "1")
         env["PYTHONUTF8"] = "1"
+        patch_pycolmap(python)
         rc, help_text = capture_output([python, trainer, "mcmc", "--help"], env=env, timeout=600)
         if rc != 0:
             raise ToolError("the trainer failed to start:\n" + help_text[-3000:])

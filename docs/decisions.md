@@ -1,35 +1,44 @@
 # Design decisions
 
-The main library and integration choices, and what they were weighed against.
+The main library and design choices, and what they were weighed against.
+
+## 0.4: local scan-and-measure app
 
 | Area | Choice | Why (alternatives considered) |
 |---|---|---|
-| Splat renderer | **Spark** (`@sparkjsdev/spark` 2.4, three ≥ 0.180) | Maintained. Sorts splats together with normal meshes, and has a per-splat shader graph for the scan-line transition (vs GaussianSplats3D, whose development has slowed, and drei `<Splat>`, which is too basic) |
-| Splat training | **gsplat** (MCMC strategy) | Thin, works with current PyTorch on Blackwell, hard Gaussian cap for 8 GB (vs Nerfstudio, which pins older torch/CUDA) |
-| Backend | **Python FastAPI** | Same language as the pipeline; zeroconf, aiomqtt and numpy are ready to use (vs Rust Axum: leaner, but slower to build) |
-| Database | **SQLite** (WAL), plain SQL | One file, no extra container, easily handles one home's write rate (vs Postgres) |
-| BLE nodes | **ESPresense** firmware | Flashed from a web page; passive scanning by default; already groups adverts into fingerprints (vs custom PlatformIO firmware) |
-| Device blocking | **Sinkhole protocol + `client-block`/`client-unblock`** | Sinkhole has no per-device block yet, so Spectra adds two commands to its protocol ([sinkhole-protocol.md](sinkhole-protocol.md)) (vs Pi-hole or AdGuard APIs) |
-| NetPulse | **CSV export + webhook** | Uses what NetPulse already has; NetPulse itself doesn't change (vs adding a JSON API to NetPulse) |
-| DHCP on a consumer router | **Listen to DHCP broadcasts** | The router has no lease API; traffic becomes DNS queries per minute from Sinkhole, or multicast chatter |
-| Smaller pieces | aiomqtt, python-zeroconf, a built-in SSDP listener, hand-drawn SVG charts | Small and maintained; the charts follow Sinkhole and NetPulse, which draw their own |
-| Mesh compression | **gltfpack** (meshoptimizer) | Best simplifier + `EXT_meshopt_compression`, which three.js decodes natively |
-| Splat encoding | **splat-transform → SPZ** | Writes SPZ (~10× smaller than PLY), which Spark loads natively; adaptive decimation |
-| Walk collision | **three-mesh-bvh** | Capsule vs. scan triangles: tiny and exact (vs Rapier: full physics, ~1-2 MB WASM) |
-| Glow | **pmndrs postprocessing** | Bloom in one merged pass, turned off at Low quality (vs UnrealBloomPass, or shader-only fake glow) |
-| UI styling | **Plain CSS + design tokens** | Small, highly custom UI (vs Tailwind) |
+| Application shell | **pywebview** (Edge WebView2) around a local Python server | One install with the Python pipeline, native window and file dialogs, a few MB (vs Electron: ~150 MB and still needs Python for processing; vs a browser tab: doesn't feel like an application) |
+| Capture | **One posed capture**: photos + LiDAR depth + ARKit poses | The splat trains on the phone's metric poses in the mesh's frame: no COLMAP, no scale guess, fewer failures on plain walls (vs a LiDAR mesh plus a separate video, which is kept as a second route) |
+| Processing in the app | **Each step is a `spectra-capture` subprocess** | The app and the command line can't drift apart; cancel kills one process tree; progress comes from the tools' own output |
+| Local server | **Standard-library HTTP server** on 127.0.0.1 | Few endpoints, no extra dependency (vs FastAPI, used in 0.3) |
+| Local security | **Per-launch token** → HttpOnly SameSite cookie, Host check, writes only to save-dialog paths | Stops other web pages and DNS rebinding from reaching the projects through localhost |
+| Measuring surface | **The full-resolution LiDAR mesh**, BVH-picked | The mesh is metric and sharp; splats are fuzzy at edges. The simplified display mesh is never measured on |
+| Snapping | **Plane fitting** (fitted surface, edge = 2 planes, corner = 3 planes) | Averages out LiDAR noise and recovers the corners LiDAR meshes round off (vs vertex snapping, which on a scan only snaps to noise; kept as an option for clean meshes) |
+| Accuracy | **Per-measurement ± estimate + scale calibration** | Honest about what the scan can do; calibration against a tape removes the biggest term, the scan's overall scale |
+| View cube | **CSS 3D cube** synced to the camera | Full control of the look, no dependence on the controls implementation (vs drei's gizmo, which expects OrbitControls) |
+| Labels | **One screen-space layer with decluttering** | Readable where measurements cluster (vs one floating HTML element per label) |
+| Look | **Image-editor / CAD workspace**: neutral greys, blue for selection, Segoe UI | What the tool is: a precise desktop application, not a website |
+
+## Kept from earlier versions
+
+| Area | Choice | Why |
+|---|---|---|
+| Splat renderer | **Spark** (`@sparkjsdev/spark` 2.4) | Maintained, sorts splats with meshes, and its per-splat shader graph does the section-box clipping |
+| Splat training | **gsplat** (MCMC strategy) | Works with current PyTorch on Blackwell, hard Gaussian cap for 8 GB GPUs (vs Nerfstudio, which pins older torch/CUDA) |
+| Mesh compression | **gltfpack** | Best simplifier + `EXT_meshopt_compression`, decoded natively by three.js |
+| Splat encoding | **splat-transform → SPZ** | About 10x smaller than PLY, loaded natively by Spark; adaptive decimation |
+| Walk collision | **three-mesh-bvh** | Capsule vs. scan triangles, exact and small (vs a full physics engine); the same BVH does picking |
 | State | **zustand** | The standard pairing for react-three-fiber |
 
-## Shared world frame
+## World frame
 
-Every phase uses the frame produced by `spectra-capture mesh`: **Y-up, right-handed, metres, ground floor at y = 0,
-walls aligned to X/Z**. Device pins, ESPresense node positions, device tracks and room polygons are all stored in this
-frame. Re-scanning the house therefore means re-aligning the new scan to the old one, so existing positions stay valid.
+Everything uses the frame produced from the LiDAR mesh: **Y-up, right-handed, metres, ground floor at y = 0, walls
+aligned to X/Z**. Measurements are stored in it, so a re-processed project keeps its measurements as long as the mesh
+doesn't change.
 
 ## Visual language
 
-- Near-black navy background (`#0A0D12`) with one cyan accent (`#38E8FF`) for the UI and Wi-Fi devices.
-- Violet (`#A98BFF`) is reserved for Bluetooth devices.
-- Space Grotesk for display text, JetBrains Mono for numbers and labels.
-- The logo ([assets/logo.svg](assets/logo.svg)) is the house outline in the cyan-to-violet gradient, with a Wi-Fi orb
-  and its signal rings, and a Bluetooth dot.
+- Workspace greys from `#161616` (inputs) to `#3c3c3c` (hover), with hairline separators.
+- `#1473e6` for selection, primary buttons and focus; `#31a8ff` for measurements in the scene.
+- Snap cursor colours: magenta for edges and corners, cyan for fitted surfaces, red/green/blue for X/Y/Z axis locks.
+- Segoe UI for the interface, JetBrains Mono for numbers in the log.
+- The logo ([assets/logo.svg](assets/logo.svg)) is a house outline in blue with a white dimension line across it.

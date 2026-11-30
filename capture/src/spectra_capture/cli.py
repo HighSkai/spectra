@@ -1,12 +1,15 @@
-"""spectra-capture: command line for the Phase 1 capture pipeline.
+"""spectra-capture: the processing pipeline behind the Spectra app (also usable on its own).
 
-Typical order:  mesh -> frames -> colmap -> train -> align -> web
+Posed capture (recommended):  import -> train -> align --check -> web
+Mesh + video:                 mesh -> frames -> colmap -> train -> align --auto -> web
+Mesh only (measuring, no splat):  mesh -> web
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -52,13 +55,30 @@ def cmd_colmap(args, paths: ScenePaths) -> None:
         log.ok(f"training dataset ready: {s['dataset']}")
 
 
+def cmd_import(args, paths: ScenePaths) -> None:
+    from .posed import import_capture
+
+    import_capture(paths, Path(args.input) if args.input else None, Path(args.mesh) if args.mesh else None,
+                   max_frames=args.max_frames, up=args.up, units=args.units)
+
+
+def cmd_demo_capture(args, paths: ScenePaths) -> None:
+    from .synth import make_posed_export
+
+    out = Path(args.output) if args.output else paths.root / "demo-export"
+    log.step(f"Writing a synthetic phone export of the demo house to {out}")
+    info = make_posed_export(out, frames=args.frames, size=(args.width, args.width * 3 // 4))
+    log.ok(f"{info['frames']} frames + export.obj; import it with: spectra-capture import --scene NAME "
+           f"--input {out}")
+
+
 def cmd_train(args, paths: ScenePaths) -> None:
     from .train import train
 
     train(paths, preset=args.preset, python=Path(args.python) if args.python else None,
           gsplat_dir=Path(args.gsplat_dir) if args.gsplat_dir else None, cap_max=args.cap_max,
           sh_degree=args.sh_degree, max_steps=args.steps, viewer=args.viewer, extra=args.extra,
-          dry_run=args.dry_run)
+          source=args.source, dry_run=args.dry_run)
 
 
 def cmd_mesh(args, paths: ScenePaths) -> None:
@@ -67,23 +87,13 @@ def cmd_mesh(args, paths: ScenePaths) -> None:
     src = Path(args.input)
     if not src.exists() and (paths.root / args.input).exists():
         src = paths.root / args.input
-    log.step(f"Loading {src}")
-    mesh = meshprep.load_mesh(src)
-    log.info(f"{len(mesh.faces):,} triangles, {len(mesh.vertices):,} vertices")
-    world, info = meshprep.normalize_mesh(mesh, str(src), up=args.up, units=args.units,
-                                          square=not args.no_square,
-                                          is_gltf=src.suffix.lower() in (".glb", ".gltf"))
-    log.info(f"up axis {info.up} (confidence {info.up_confidence:.1f}), units {info.units}, "
-             f"wall alignment {info.yaw_deg:.1f} deg")
-    log.info(meshprep.floors_summary(info.floors))
-    lo, hi = np.array(info.bounds[0]), np.array(info.bounds[1])
-    size = hi - lo
-    log.info(f"size {size[0]:.2f} x {size[1]:.2f} x {size[2]:.2f} m (x, y, z), area {info.area_m2:.0f} m^2")
-    warn = meshprep.story_height_warning(info.floors)
-    if warn:
-        log.warn(warn)
-    meshprep.save_world_mesh(world, info, paths.world_mesh_glb, paths.world_mesh_ply, paths.world_info)
-    log.ok(f"world mesh: {paths.world_mesh_glb}")
+    if not src.exists():
+        raise ToolError(f"mesh not found: {src}")
+    if src.resolve().parent != paths.raw.resolve():  # keep the project self-contained
+        paths.raw.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, paths.raw / src.name)
+        src = paths.raw / src.name
+    meshprep.build_world_mesh(paths, src, up=args.up, units=args.units, square=not args.no_square)
 
 
 def _splat_source(args, paths: ScenePaths) -> Path:
@@ -184,7 +194,10 @@ def cmd_status(args, paths: ScenePaths) -> None:
         return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
 
     colmap = read(paths.colmap_summary)
+    posed = read(paths.posed_summary)
     rows = [
+        ("import", paths.posed_summary.exists(),
+         f"{posed.get('frames_used')} photos, {posed.get('format')}" if posed else ""),
         ("frames", n_files(paths.frames_images, "*.jpg") > 0, f"{n_files(paths.frames_images, '*.jpg')} images"),
         ("colmap", (paths.colmap_undistorted / "sparse").exists(),
          f"{colmap['registered']}/{colmap['images']} images registered" if colmap else ""),
@@ -217,6 +230,21 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--dry-run", action="store_true", help="print the commands without running them")
         return sp
 
+    sp = scene_cmd("import", "import a posed phone capture (photos + LiDAR depth + poses) and its mesh")
+    sp.add_argument("--input", help="export folder or .zip (3d Scanner App 'All Data', or a transforms.json "
+                                    "folder); omit to re-run on what is already in raw/capture")
+    sp.add_argument("--mesh", help="the scan's mesh (.obj/.glb/.ply), if it isn't inside the export")
+    sp.add_argument("--max-frames", type=int, default=600)
+    sp.add_argument("--up", default="auto", help="mesh up axis: auto, +y, -y, +z, -z, +x, -x")
+    sp.add_argument("--units", default="auto", help="mesh units: auto, m, cm, mm, in, ft")
+    sp.set_defaults(func=cmd_import)
+
+    sp = scene_cmd("demo-capture", "write a synthetic phone export of the demo house (for trying import)")
+    sp.add_argument("--output", help="folder to write (default <scene>/demo-export)")
+    sp.add_argument("--frames", type=int, default=60)
+    sp.add_argument("--width", type=int, default=256)
+    sp.set_defaults(func=cmd_demo_capture)
+
     sp = scene_cmd("frames", "extract sharp frames from walkthrough video(s)", dry=True)
     sp.add_argument("--video", action="append", required=True, help="video file (repeatable)")
     sp.add_argument("--fps", type=float, default=6.0, help="candidate frames per second (default 6)")
@@ -244,6 +272,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--cap-max", type=int, help="max Gaussians (overrides the preset)")
     sp.add_argument("--sh-degree", type=int, choices=[0, 1, 2, 3])
     sp.add_argument("--steps", type=int)
+    sp.add_argument("--source", choices=["auto", "posed", "colmap"], default="auto",
+                    help="training poses: the phone's (posed/) or COLMAP's (default: posed if imported)")
     sp.add_argument("--viewer", action="store_true", help="keep gsplat's live web viewer (port 8080)")
     sp.add_argument("--python", help="training interpreter (default capture/.venv-train)")
     sp.add_argument("--gsplat-dir", help="gsplat checkout (default capture/third_party/gsplat)")

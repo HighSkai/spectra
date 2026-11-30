@@ -1,7 +1,6 @@
-"""Spectra capture pipeline (Phase 1).
+"""Spectra: scan a space with an iPhone, view it as a Gaussian splat, measure it on the LiDAR mesh.
 
-Turns a LiDAR mesh scan and a video walkthrough into web-ready assets that share
-one world frame: Y-up, right-handed, meters, ground floor at y = 0.
+Everything here shares one world frame: Y-up, right-handed, metres, ground floor at y = 0.
 """
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"

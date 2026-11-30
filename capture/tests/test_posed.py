@@ -1,0 +1,124 @@
+"""Posed-capture import: synthetic iPhone-style exports with known ground truth."""
+
+import json
+import zipfile
+
+import numpy as np
+import pytest
+from scipy.spatial import cKDTree
+
+from spectra_capture import posed, synth
+from spectra_capture.geometry import Similarity, quat_to_rotmat
+from spectra_capture.paths import ScenePaths
+from spectra_capture.tools import ToolError
+from spectra_capture.train import build_command, dataset_for, patch_pycolmap_source
+
+FRAMES = 36
+
+
+@pytest.fixture(scope="module")
+def export(tmp_path_factory):
+    d = tmp_path_factory.mktemp("export") / "Living room"
+    synth.make_posed_export(d, frames=FRAMES, size=(128, 96))
+    return d
+
+
+def _true_centres(paths: ScenePaths) -> np.ndarray:
+    info = json.loads(paths.world_info.read_text(encoding="utf-8"))
+    world_from_true = Similarity.from_json(info["transform"]) @ synth.CAPTURE_FROM_WORLD
+    return world_from_true.apply(np.array([m[:3, 3] for m in synth.demo_camera_path(FRAMES)]))
+
+
+def test_import_puts_cameras_in_the_world_frame(export, tmp_path):
+    paths = ScenePaths(tmp_path / "proj")
+    s = posed.import_capture(paths, export)
+    assert s["format"] == "3d Scanner App" and s["axes"] == "opengl" and s["layout"] == "row-major"
+    assert s["registration"]["fitness"] > 0.95 and s["registration"]["rmse_m"] < 0.003
+
+    cams = posed.read_cameras_bin(paths.posed_sparse / "cameras.bin")
+    imgs = posed.read_images_bin(paths.posed_sparse / "images.bin")
+    pts = posed.read_points3d_bin(paths.posed_sparse / "points3D.bin")
+    assert len(cams) == len(imgs) == s["frames_used"] and len(pts) == s["points"]
+    assert all(c[0] == posed.PINHOLE for c in cams.values())
+    assert sorted(p.name for p in paths.posed_images.iterdir()) == sorted(i[3] for i in imgs.values())
+
+    centres = np.array([-quat_to_rotmat(q).T @ t for q, t, _, _ in imgs.values()])
+    d, _ = cKDTree(_true_centres(paths)).query(centres)
+    assert d.max() < 0.002  # camera positions to 2 mm
+
+    # LiDAR points land on the world mesh
+    mesh_pts = np.asarray(__import__("trimesh").load(str(paths.world_mesh_glb), force="mesh").sample(200_000))
+    dd, _ = cKDTree(mesh_pts).query(pts[::50])
+    assert np.median(dd) < 0.05
+
+
+def test_column_major_zip_and_rerun(export, tmp_path):
+    col = tmp_path / "col"
+    synth.make_posed_export(col, frames=FRAMES, size=(128, 96), layout="column-major")
+    archive = tmp_path / "export.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        for f in col.iterdir():
+            z.write(f, f"Scan 01/{f.name}")
+    paths = ScenePaths(tmp_path / "proj")
+    s = posed.import_capture(paths, archive)
+    assert s["layout"] == "column-major" and s["registration"]["rmse_m"] < 0.003
+    again = posed.import_capture(paths, None)  # re-run on what's already in the project
+    assert again["frames_used"] == s["frames_used"]
+
+
+def test_detects_wrong_axes(export, tmp_path):
+    cap = posed.read_capture(export)
+    for f in cap.frames:  # pretend the app stored OpenCV axes
+        f.c2w = f.c2w @ posed.GL_TO_CV
+    depths = [posed.load_depth(f, 0.001) for f in cap.frames]
+    axes, scores = posed.detect_axes(cap, depths)
+    assert axes == "opencv"
+    assert scores["opencv"]["median_error_m"] < 0.01 < scores["opengl"]["median_error_m"]
+
+
+def test_unzip_refuses_escapes(tmp_path):
+    bad = tmp_path / "bad.zip"
+    with zipfile.ZipFile(bad, "w") as z:
+        z.writestr("../evil.txt", "x")
+    with pytest.raises(ToolError):
+        posed.safe_extract(bad, tmp_path / "out")
+    assert not (tmp_path / "evil.txt").exists()
+
+
+def test_needs_a_mesh(export, tmp_path):
+    src = tmp_path / "nomesh"
+    src.mkdir()
+    for f in export.iterdir():
+        if f.suffix != ".obj":
+            (src / f.name).write_bytes(f.read_bytes())
+    with pytest.raises(ToolError, match="mesh"):
+        posed.import_capture(ScenePaths(tmp_path / "p"), src)
+
+
+def test_matrix_layouts():
+    M = np.eye(4)
+    M[:3, 3] = [1, 2, 3]
+    rows, layout = posed.as_matrices(np.array([M.ravel(), M.ravel()]))
+    assert layout == "row-major" and np.allclose(rows[0], M)
+    cols, layout = posed.as_matrices(np.array([M.T.ravel()]))
+    assert layout == "column-major" and np.allclose(cols[0], M)
+    K = np.array([[500, 0, 320], [0, 500, 240], [0, 0, 1.0]])
+    assert np.allclose(posed.as_intrinsics(K.ravel()), K)
+    assert np.allclose(posed.as_intrinsics(K.T.ravel()), K)
+
+
+def test_training_uses_phone_poses_in_metres(export, tmp_path):
+    paths = ScenePaths(tmp_path / "proj")
+    posed.import_capture(paths, export)
+    data, metric = dataset_for(paths)
+    assert data == paths.posed and metric
+    cmd = build_command(tmp_path / "py", tmp_path / "t.py", data, tmp_path / "out", "quick", metric=metric)
+    assert "--no-normalize-world-space" in cmd
+
+
+def test_pycolmap_patch():
+    src = ("INVALID = np.uint64(-1)\nn = struct.unpack('L', f.read(8))[0]\n"
+           "a = struct.unpack('IiLL', f.read(24))\nfid.write(struct.pack('L', 3))\n")
+    out, n = patch_pycolmap_source(src)
+    assert n == 4 and "'L'" not in out and "uint64(-1)" not in out
+    assert patch_pycolmap_source(out)[1] == 0  # idempotent

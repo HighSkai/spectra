@@ -198,8 +198,11 @@ def build_web(paths: ScenePaths, opts: WebOptions, name: str | None = None) -> d
     if world and paths.world_mesh_glb.exists():
         assets.update(build_mesh(paths, opts))
         bounds = (np.array(world["bounds"]["min"]), np.array(world["bounds"]["max"]))
+        # Measurements are taken on the full-resolution world mesh, never on the simplified one.
+        assets["measure"] = {"url": "../world/mesh_world.glb", "triangles": world.get("triangles"),
+                             "bytes": paths.world_mesh_glb.stat().st_size}
     else:
-        log.warn("no world mesh (run `spectra-capture mesh`); walk-mode collision and mesh mode need it")
+        log.warn("no world mesh (run `spectra-capture mesh`); measuring, walk mode and mesh mode need it")
 
     splats = build_splats(paths, opts, bounds)
     if splats:
@@ -220,7 +223,6 @@ def build_web(paths: ScenePaths, opts: WebOptions, name: str | None = None) -> d
                   "origin": "ground floor at y=0, footprint centred on x/z"},
         "bounds": world["bounds"] if world else None,
         "floors": _merge_floors(world["floors"], old.get("floors", [])) if world else [],
-        "rooms": old.get("rooms", []),
         "assets": assets,
         "alignment": alignment,
     }

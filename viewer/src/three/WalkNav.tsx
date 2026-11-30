@@ -1,23 +1,39 @@
 /**
- * First-person walk mode: WASD/arrows + mouse look (pointer lock), Shift to run,
- * touch joystick + drag-to-look on phones. Movement eases in and out, the eye
- * stays locked 1.6 m above the floor, and the camera glides in when the mode starts.
+ * First-person walk: click to capture the mouse, WASD/arrows to move, Shift to run, Q/E down/up
+ * the stairs are handled by the collider. The eye stays 1.6 m above the floor. While walking,
+ * measuring tools pick at the crosshair in the middle of the view.
  */
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
-import { DEFAULT_WALK, WalkBody } from "../lib/collision";
-import { telemetry, touchInput } from "../lib/live";
-import { clamp, dampAngle, damp, easeInOutCubic, headingFromYaw } from "../lib/math";
-import { isTouchDevice } from "../lib/quality";
-import { floorAt, roomAt } from "../lib/rooms";
-import { useStore } from "../state/store";
-import { findSpawn } from "./spawn";
+import { type Collider, DEFAULT_WALK, WalkBody } from "../lib/collision";
+import { clamp, damp, dampAngle, easeInOutCubic } from "../lib/math";
+import { useView } from "../state/view";
+import type { SceneManifest } from "../types";
 
 const MOUSE_SENS = 0.0022;
-const TOUCH_SENS = 0.0045;
-const PITCH_LIMIT = THREE.MathUtils.degToRad(82);
-const GLIDE_SECONDS = 1.2;
+const PITCH_LIMIT = THREE.MathUtils.degToRad(84);
+const GLIDE_SECONDS = 0.9;
+
+/** A standing spot near (x, z) at the floor level closest to y. */
+export function findSpawn(collider: Collider, m: SceneManifest, x: number, y: number, z: number): THREE.Vector3 {
+  const b = m.bounds!;
+  const floors = m.floors.length ? m.floors : [{ id: 0, name: "", elevation: b.min[1], ceiling: b.max[1], area: 0 }];
+  const floor = floors.reduce((a, f) => (Math.abs(f.elevation - y) < Math.abs(a.elevation - y) ? f : a), floors[0]);
+  const cands: [number, number][] = [[x, z]];
+  for (let gx = b.min[0] + 0.4; gx <= b.max[0] - 0.4; gx += 0.5) {
+    for (let gz = b.min[2] + 0.4; gz <= b.max[2] - 0.4; gz += 0.5) cands.push([gx, gz]);
+  }
+  cands.sort((a, c) => Math.hypot(a[0] - x, a[1] - z) - Math.hypot(c[0] - x, c[1] - z));
+  const feet = new THREE.Vector3();
+  for (const [px, pz] of cands) {
+    const g = collider.groundBelow(px, floor.ceiling - 0.15, pz, floor.ceiling - floor.elevation + 0.5);
+    if (g === null || Math.abs(g - floor.elevation) > 0.3) continue;
+    feet.set(px, g, pz);
+    if (collider.fits(feet, DEFAULT_WALK)) return feet;
+  }
+  return new THREE.Vector3(x, floor.elevation, z);
+}
 
 function isTyping(e: KeyboardEvent) {
   const t = e.target as HTMLElement | null;
@@ -27,98 +43,59 @@ function isTyping(e: KeyboardEvent) {
 export function WalkNav() {
   const camera = useThree((s) => s.camera);
   const gl = useThree((s) => s.gl);
-  const collider = useStore((s) => s.collider);
+  const collider = useView((s) => s.collider);
   const body = useMemo(() => (collider ? new WalkBody(collider, DEFAULT_WALK) : null), [collider]);
   const look = useRef({ yaw: 0, pitch: 0, tYaw: 0, tPitch: 0 });
   const glide = useRef<{ t: number; pos: THREE.Vector3; quat: THREE.Quaternion } | null>(null);
   const keys = useRef(new Set<string>());
-  const drag = useRef<{ x: number; y: number; id: number } | null>(null);
-  const frame = useRef(0);
-  const tmp = useMemo(() => ({ eye: new THREE.Vector3(), q: new THREE.Quaternion(), e: new THREE.Euler(0, 0, 0, "YXZ") }), []);
+  const tmp = useMemo(() => ({ eye: new THREE.Vector3(), q: new THREE.Quaternion(), e: new THREE.Euler(0, 0, 0, "YXZ"), d: new THREE.Vector3() }), []);
 
-  const startGlide = () => {
-    glide.current = { t: 0, pos: camera.position.clone(), quat: camera.quaternion.clone() };
-  };
-
-  // Spawn where the orbit camera was looking, then glide down to eye height.
+  // Spawn where the camera was looking, then glide down to eye height.
   useEffect(() => {
-    const m = useStore.getState().manifest;
-    if (!body || !collider || !m) return;
+    const m = useView.getState().manifest;
+    if (!body || !collider || !m?.bounds) return;
     const e = new THREE.Euler().setFromQuaternion(camera.quaternion, "YXZ");
     look.current = { yaw: e.y, pitch: 0, tYaw: e.y, tPitch: 0 };
-    const feet = findSpawn(collider, m, useStore.getState().activeFloor, telemetry.x, telemetry.z);
+    camera.getWorldDirection(tmp.d);
+    const hit = collider.raycast(camera.position, tmp.d, 200);
+    const at = hit?.point ?? camera.position;
+    const feet = findSpawn(collider, m, at.x, at.y, at.z);
     body.place(feet.x, feet.y, feet.z);
-    startGlide();
+    glide.current = { t: 0, pos: camera.position.clone(), quat: camera.quaternion.clone() };
   }, [body]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Teleports (floor selector, minimap clicks).
-  useEffect(
-    () =>
-      useStore.subscribe((s, prev) => {
-        if (!body || !collider || !s.manifest || !s.teleport || s.teleport === prev.teleport) return;
-        const t = s.teleport;
-        const feet = findSpawn(collider, s.manifest, t.floor, t.x ?? body.feet.x, t.z ?? body.feet.z);
-        body.place(feet.x, feet.y, feet.z);
-        startGlide();
-      }),
-    [body, collider], // eslint-disable-line react-hooks/exhaustive-deps
-  );
-
-  // Input.
   useEffect(() => {
     const el = gl.domElement;
-    const touch = isTouchDevice();
-    const setLocked = useStore.getState().setPointerLocked;
     const onKeyDown = (e: KeyboardEvent) => {
       if (!isTyping(e)) keys.current.add(e.code);
     };
     const onKeyUp = (e: KeyboardEvent) => keys.current.delete(e.code);
     const onBlur = () => keys.current.clear();
-    const turn = (dx: number, dy: number, sens: number) => {
-      const l = look.current;
-      l.tYaw -= dx * sens;
-      l.tPitch = clamp(l.tPitch - dy * sens, -PITCH_LIMIT, PITCH_LIMIT);
-    };
     const onMouseMove = (e: MouseEvent) => {
-      if (document.pointerLockElement === el) turn(e.movementX, e.movementY, MOUSE_SENS);
+      if (document.pointerLockElement !== el) return;
+      const l = look.current;
+      l.tYaw -= e.movementX * MOUSE_SENS;
+      l.tPitch = clamp(l.tPitch - e.movementY * MOUSE_SENS, -PITCH_LIMIT, PITCH_LIMIT);
     };
     const onPointerDown = (e: PointerEvent) => {
-      if (e.pointerType === "mouse" && !touch && document.pointerLockElement !== el) {
-        el.requestPointerLock?.();
-      } else if (e.pointerType !== "mouse" || touch) {
-        drag.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
-      }
+      if (e.button === 0 && document.pointerLockElement !== el) el.requestPointerLock?.();
     };
-    const onPointerMove = (e: PointerEvent) => {
-      const d = drag.current;
-      if (!d || d.id !== e.pointerId) return;
-      turn(e.clientX - d.x, e.clientY - d.y, TOUCH_SENS);
-      d.x = e.clientX;
-      d.y = e.clientY;
-    };
-    const onPointerUp = (e: PointerEvent) => {
-      if (drag.current?.id === e.pointerId) drag.current = null;
-    };
-    const onLockChange = () => setLocked(document.pointerLockElement === el);
+    const onLock = () => useView.setState({ pointerLocked: document.pointerLockElement === el });
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
     document.addEventListener("mousemove", onMouseMove);
-    document.addEventListener("pointerlockchange", onLockChange);
+    document.addEventListener("pointerlockchange", onLock);
     el.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
       document.removeEventListener("mousemove", onMouseMove);
-      document.removeEventListener("pointerlockchange", onLockChange);
+      document.removeEventListener("pointerlockchange", onLock);
       el.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
       if (document.pointerLockElement === el) document.exitPointerLock();
-      setLocked(false);
+      useView.setState({ pointerLocked: false });
       keys.current.clear();
     };
   }, [gl]);
@@ -126,40 +103,27 @@ export function WalkNav() {
   useFrame((_, delta) => {
     if (!body) return;
     const dt = Math.min(delta, 0.05);
-    const s = useStore.getState();
-    const m = s.manifest!;
+    const m = useView.getState().manifest!;
     const l = look.current;
-
-    if (touchInput.lookDX || touchInput.lookDY) {
-      l.tYaw -= touchInput.lookDX * TOUCH_SENS;
-      l.tPitch = clamp(l.tPitch - touchInput.lookDY * TOUCH_SENS, -PITCH_LIMIT, PITCH_LIMIT);
-      touchInput.lookDX = touchInput.lookDY = 0;
-    }
-    l.yaw = dampAngle(l.yaw, l.tYaw, 28, dt);
-    l.pitch = damp(l.pitch, l.tPitch, 28, dt);
+    l.yaw = dampAngle(l.yaw, l.tYaw, 30, dt);
+    l.pitch = damp(l.pitch, l.tPitch, 30, dt);
 
     const k = keys.current;
     let ix = (k.has("KeyD") || k.has("ArrowRight") ? 1 : 0) - (k.has("KeyA") || k.has("ArrowLeft") ? 1 : 0);
     let iy = (k.has("KeyW") || k.has("ArrowUp") ? 1 : 0) - (k.has("KeyS") || k.has("ArrowDown") ? 1 : 0);
-    ix += touchInput.moveX;
-    iy += touchInput.moveY;
     const mag = Math.hypot(ix, iy);
     if (mag > 1) {
       ix /= mag;
       iy /= mag;
     }
-    const run = k.has("ShiftLeft") || k.has("ShiftRight");
-    const speed = run ? DEFAULT_WALK.runSpeed : DEFAULT_WALK.walkSpeed;
+    const speed = k.has("ShiftLeft") || k.has("ShiftRight") ? DEFAULT_WALK.runSpeed : DEFAULT_WALK.walkSpeed;
     const sin = Math.sin(l.yaw);
     const cos = Math.cos(l.yaw);
-    const moving = !glide.current;
-    const wishX = moving ? (-sin * iy + cos * ix) * speed : 0;
-    const wishZ = moving ? (-cos * iy - sin * ix) * speed : 0;
-    body.step(dt, wishX, wishZ);
-
+    const moving = !glide.current && useView.getState().pointerLocked;
+    body.step(dt, moving ? (-sin * iy + cos * ix) * speed : 0, moving ? (-cos * iy - sin * ix) * speed : 0);
     if (m.bounds && body.feet.y < m.bounds.min[1] - 3) {
-      const feet = findSpawn(body.collider, m, s.activeFloor);
-      body.place(feet.x, feet.y, feet.z);
+      const f = findSpawn(body.collider, m, body.feet.x, m.bounds.min[1], body.feet.z);
+      body.place(f.x, f.y, f.z);
     }
 
     tmp.eye.set(body.feet.x, body.feet.y + DEFAULT_WALK.eyeHeight, body.feet.z);
@@ -175,16 +139,6 @@ export function WalkNav() {
     } else {
       camera.position.copy(tmp.eye);
       camera.quaternion.copy(tmp.q);
-    }
-
-    telemetry.heading = headingFromYaw(l.yaw, m.northDeg ?? 0);
-    telemetry.x = body.feet.x;
-    telemetry.y = body.feet.y;
-    telemetry.z = body.feet.z;
-    if (frame.current++ % 8 === 0) {
-      const f = floorAt(m.floors, body.feet.y + 0.1);
-      if (f && f.id !== s.activeFloor) s.setActiveFloor(f.id);
-      s.setCurrentRoom(f ? roomAt(m.rooms, f.id, body.feet.x, body.feet.z) : null);
     }
   });
 

@@ -54,3 +54,58 @@ def icp(src: np.ndarray, dst: np.ndarray, init: Similarity, schedule: tuple[floa
                 break
     fitness, rmse = evaluate(src, tree, sim, schedule[-1])
     return ICPResult(sim, fitness, rmse, schedule[-1], total)
+
+
+def _rodrigues(w: np.ndarray) -> np.ndarray:
+    th = float(np.linalg.norm(w))
+    if th < 1e-12:
+        return np.eye(3)
+    k = w / th
+    Kx = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+    return np.eye(3) + np.sin(th) * Kx + (1 - np.cos(th)) * Kx @ Kx
+
+
+def plane_residuals(src: np.ndarray, dst: np.ndarray, dst_normals: np.ndarray, tree: cKDTree,
+                    sim: Similarity, radius: float) -> np.ndarray:
+    """Signed point-to-plane distances (NaN where no surface sample is within `radius`)."""
+    p = sim.apply(src)
+    d, j = tree.query(p, k=1, distance_upper_bound=radius, workers=-1)
+    out = np.full(len(p), np.nan)
+    m = np.isfinite(d)
+    out[m] = np.einsum("ij,ij->i", p[m] - dst[j[m]], dst_normals[j[m]])
+    return out
+
+
+def icp_point_to_plane(src: np.ndarray, dst: np.ndarray, dst_normals: np.ndarray, init: Similarity,
+                       schedule: tuple[float, ...] = (0.1, 0.05, 0.03, 0.02), iters: int = 15,
+                       tree: cKDTree | None = None) -> Similarity:
+    """Rigid refinement that minimises distance to the surface, not to the nearest sample.
+
+    Point-to-point ICP is biased by how densely the mesh was sampled (a perfect point between
+    samples still looks centimetres off); point-to-plane converges onto the surface itself.
+    The scale of `init` is kept.
+    """
+    tree = tree if tree is not None else cKDTree(dst)
+    sim = init
+    for thr in schedule:
+        for _ in range(iters):
+            p = sim.apply(src)
+            d, j = tree.query(p, k=1, distance_upper_bound=thr * 2, workers=-1)
+            m = np.isfinite(d)
+            if m.sum() < 30:
+                break
+            pm, q, n = p[m], dst[j[m]], dst_normals[j[m]]
+            r = np.einsum("ij,ij->i", pm - q, n)
+            keep = np.abs(r) < thr
+            if keep.sum() < 30:
+                break
+            pm, n, r = pm[keep], n[keep], r[keep]
+            c = pm.mean(0)
+            A = np.hstack([np.cross(pm - c, n), n])
+            w = 1.0 / np.maximum(np.abs(r), thr * 0.05)  # Huber-like: far points count less
+            x, *_ = np.linalg.lstsq(A * w[:, None], -r * w, rcond=None)
+            dR = _rodrigues(x[:3])
+            sim = Similarity(1.0, dR, c - dR @ c + x[3:]) @ sim
+            if np.linalg.norm(x[:3]) < 1e-7 and np.linalg.norm(x[3:]) < 1e-6:
+                break
+    return sim

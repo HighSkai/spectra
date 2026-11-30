@@ -1,101 +1,122 @@
-/** Orbit / dollhouse mode: smooth camera-controls, ceiling cut away at the active floor. */
-import { CameraControls } from "@react-three/drei";
-import { useFrame } from "@react-three/fiber";
+/**
+ * Orbit navigation, CAD style: left-drag orbits (around the point under the cursor), right- or
+ * middle-drag pans, the wheel zooms toward the cursor. View requests (top, front, iso, frame)
+ * glide the camera.
+ */
+import { CameraControls, CameraControlsImpl } from "@react-three/drei";
+import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
-import { telemetry } from "../lib/live";
-import { headingFromYaw } from "../lib/math";
-import { roomAt } from "../lib/rooms";
-import { floorById, useStore } from "../state/store";
+import { useApp } from "../state/app";
+import { useView, type ViewRequest } from "../state/view";
 
-const _target = new THREE.Vector3();
+const _t = new THREE.Vector3();
+const _p = new THREE.Vector3();
 const _dir = new THREE.Vector3();
+
+function sceneBox(): THREE.Box3 {
+  const b = useView.getState().manifest?.bounds;
+  return b ? new THREE.Box3(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max)) : new THREE.Box3(new THREE.Vector3(-3, 0, -3), new THREE.Vector3(3, 3, 3));
+}
+
+const DIRS: Record<string, [number, number, number]> = {
+  top: [0, 1, 0.0001],
+  front: [0, 0, 1],
+  back: [0, 0, -1],
+  left: [-1, 0, 0],
+  right: [1, 0, 0],
+  iso: [1, 0.85, 1.15],
+};
+
+export function applyView(c: CameraControlsImpl, req: Pick<ViewRequest, "view" | "target" | "radius">, smooth = true) {
+  const box = sceneBox();
+  const center = req.target ? new THREE.Vector3(...req.target) : box.getCenter(new THREE.Vector3());
+  const size = req.radius ? req.radius * 2 : box.getSize(new THREE.Vector3()).length();
+  if (req.view === "frame") {
+    if (req.target) {
+      c.getPosition(_p);
+      c.getTarget(_t);
+      _dir.subVectors(_p, _t).normalize();
+      const d = Math.max(0.6, size * 1.2);
+      void c.setLookAt(center.x + _dir.x * d, center.y + _dir.y * d, center.z + _dir.z * d, center.x, center.y, center.z, smooth);
+    } else void c.fitToBox(box, smooth, { paddingTop: 0.4, paddingBottom: 0.4, paddingLeft: 0.4, paddingRight: 0.4 });
+    return;
+  }
+  const d = new THREE.Vector3(...DIRS[req.view]).normalize();
+  const cam = c.camera as THREE.PerspectiveCamera;
+  const fov = THREE.MathUtils.degToRad(cam.fov ?? 50);
+  const dist = (size * 0.55) / Math.tan(fov / 2);
+  void c.setLookAt(center.x + d.x * dist, center.y + d.y * dist, center.z + d.z * dist, center.x, center.y, center.z, smooth);
+}
 
 export function OrbitNav() {
   const ref = useRef<CameraControls>(null);
-  const manifest = useStore((s) => s.manifest);
-  const activeFloor = useStore((s) => s.activeFloor);
-  const focus = useStore((s) => s.focus);
+  const gl = useThree((s) => s.gl);
+  const camera = useThree((s) => s.camera);
+  const request = useView((s) => s.viewRequest);
+  const invert = useApp((s) => s.prefs.invertWheel);
   const frame = useRef(0);
-  const b = manifest?.bounds;
-  const size = b ? Math.max(b.max[0] - b.min[0], b.max[2] - b.min[2], 4) : 10;
 
-  // Glide from wherever the camera is (intro or walk mode) to an overview of the active floor.
   useEffect(() => {
     const c = ref.current;
-    const m = useStore.getState().manifest;
-    if (!c || !m?.bounds) return;
-    const cam = c.camera;
-    cam.getWorldDirection(_dir);
-    c.setLookAt(cam.position.x, cam.position.y, cam.position.z,
-      cam.position.x + _dir.x * 2, cam.position.y + _dir.y * 2, cam.position.z + _dir.z * 2, false);
-    const floor = floorById(m, useStore.getState().activeFloor) ?? m.floors[0];
-    const cx = (m.bounds.min[0] + m.bounds.max[0]) / 2;
-    const cz = (m.bounds.min[2] + m.bounds.max[2]) / 2;
-    const ty = (floor?.elevation ?? 0) + 0.4;
-    const az = Math.atan2(cam.position.x - cx, cam.position.z - cz);
-    const polar = THREE.MathUtils.degToRad(52);
-    const pc = cam as THREE.PerspectiveCamera;
-    const hfov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(pc.fov / 2)) * pc.aspect);
-    const dist = Math.max(size * 1.05, (size * 0.62) / Math.tan(hfov / 2)); // portrait screens need more distance
-    c.setLookAt(cx + Math.sin(az) * Math.sin(polar) * dist, ty + Math.cos(polar) * dist,
-      cz + Math.cos(az) * Math.sin(polar) * dist, cx, ty, cz, true);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!c) return;
+    c.mouseButtons.left = CameraControlsImpl.ACTION.ROTATE;
+    c.mouseButtons.middle = CameraControlsImpl.ACTION.TRUCK;
+    c.mouseButtons.right = CameraControlsImpl.ACTION.TRUCK;
+    c.mouseButtons.wheel = CameraControlsImpl.ACTION.DOLLY;
+    c.dollySpeed = invert ? -1 : 1;
+  }, [invert]);
 
-  // Floor change: glide the orbit target to the new level.
-  const firstFloor = useRef(true);
+  // First open: a three-quarter view of the whole scan.
   useEffect(() => {
     const c = ref.current;
-    const f = floorById(useStore.getState().manifest, activeFloor);
-    if (firstFloor.current) {
-      firstFloor.current = false;
-      return;
-    }
-    if (!c || !f) return;
-    c.getTarget(_target);
-    c.getPosition(_dir);
-    const dy = f.elevation + 0.4 - _target.y;
-    c.setLookAt(_dir.x, _dir.y + dy, _dir.z, _target.x, _target.y + dy, _target.z, true);
-  }, [activeFloor]);
+    if (c) applyView(c, { view: "iso" }, false);
+  }, []);
 
-  // Focus a room (room label click / rooms panel).
   useEffect(() => {
     const c = ref.current;
-    const f = focus && floorById(useStore.getState().manifest, focus.floor);
-    if (!c || !focus || !f) return;
-    const d = Math.max(3.2, focus.radius * 2.4);
-    c.getPosition(_dir);
-    const az = Math.atan2(_dir.x - focus.x, _dir.z - focus.z);
-    c.setLookAt(focus.x + Math.sin(az) * d * 0.7, f.elevation + d * 0.85, focus.z + Math.cos(az) * d * 0.7,
-      focus.x, f.elevation + 0.3, focus.z, true);
-  }, [focus]);
+    if (c && request) applyView(c, request);
+  }, [request]);
+
+  // Orbit around what's under the cursor, like CAD tools do.
+  useEffect(() => {
+    const el = gl.domElement;
+    const ray = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const onDown = (e: PointerEvent) => {
+      const c = ref.current;
+      const mm = useView.getState().measureMesh;
+      if (!c || !mm || e.button !== 0 || !useApp.getState().prefs.orbitAtCursor) return;
+      const r = el.getBoundingClientRect();
+      ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(ndc, camera);
+      const hit = mm.raycast(ray.ray, useView.getState().section);
+      if (hit) c.setOrbitPoint(hit.point[0], hit.point[1], hit.point[2]);
+    };
+    el.addEventListener("pointerdown", onDown, true);
+    return () => el.removeEventListener("pointerdown", onDown, true);
+  }, [gl, camera]);
 
   useFrame(() => {
     const c = ref.current;
-    const m = useStore.getState().manifest;
-    if (!c || !m) return;
-    c.getTarget(_target);
+    if (!c || frame.current++ % 6) return;
+    c.getPosition(_p);
     c.camera.getWorldDirection(_dir);
-    telemetry.heading = headingFromYaw(Math.atan2(-_dir.x, -_dir.z), m.northDeg ?? 0);
-    telemetry.x = _target.x;
-    telemetry.y = _target.y;
-    telemetry.z = _target.z;
-    if (frame.current++ % 10 === 0) {
-      const s = useStore.getState();
-      s.setCurrentRoom(roomAt(m.rooms, s.activeFloor, _target.x, _target.z));
-    }
+    const heading = ((Math.atan2(_dir.x, -_dir.z) * 180) / Math.PI + 360) % 360;
+    useView.setState({ camera: { x: _p.x, y: _p.y, z: _p.z, heading } });
   });
 
+  const size = sceneBox().getSize(new THREE.Vector3()).length();
   return (
     <CameraControls
       ref={ref}
       makeDefault
-      smoothTime={0.45}
-      draggingSmoothTime={0.14}
-      minDistance={1.2}
-      maxDistance={size * 2.6}
-      maxPolarAngle={Math.PI * 0.49}
+      smoothTime={0.16}
+      draggingSmoothTime={0.05}
+      minDistance={0.05}
+      maxDistance={Math.max(20, size * 5)}
       dollyToCursor
+      infinityDolly={false}
     />
   );
 }

@@ -1,7 +1,10 @@
 """Standard on-disk layout of a Spectra scene.
 
-scenes/<name>/
-  raw/        your inputs: walkthrough video(s), LiDAR export (.glb/.obj/.ply)
+scenes/<name>/            (a Spectra project folder)
+  project.json  name, capture type, units      measurements.json  saved measurements + calibration
+  thumbnail.jpg the picture on the start screen
+  raw/        your inputs: LiDAR export (.glb/.obj/.ply), capture/ (posed export), walkthrough video(s)
+  posed/      images/, sparse/0 (COLMAP model from the phone's poses), summary.json
   frames/     images/ selected sharp frames, selection.json
   colmap/     database.db, sparse/<n>, undistorted/{images,sparse}, colmap.log
   train/      gsplat/ (trainer output), splat.ply (final trained splat)
@@ -22,9 +25,29 @@ from .tools import REPO_DIR
 class ScenePaths:
     root: Path
 
+    # project
+    @property
+    def project_file(self) -> Path: return self.root / "project.json"
+    @property
+    def measurements(self) -> Path: return self.root / "measurements.json"
+    @property
+    def thumbnail(self) -> Path: return self.root / "thumbnail.jpg"
+
     # inputs
     @property
     def raw(self) -> Path: return self.root / "raw"
+    @property
+    def capture_raw(self) -> Path: return self.raw / "capture"
+
+    # posed capture (phone poses -> COLMAP-format dataset)
+    @property
+    def posed(self) -> Path: return self.root / "posed"
+    @property
+    def posed_images(self) -> Path: return self.posed / "images"
+    @property
+    def posed_sparse(self) -> Path: return self.posed / "sparse" / "0"
+    @property
+    def posed_summary(self) -> Path: return self.posed / "summary.json"
 
     # frames
     @property
