@@ -4,6 +4,8 @@ scenes/
 # python
 .venv/
 .venv-train/
+capture/.python/
+capture/.torch-extensions/
 __pycache__/
 *.egg-info/
 .pytest_cache/

@@ -65,21 +65,35 @@ winget install --id=astral-sh.uv -e        # fetches Python 3.12 for the trainin
 
 What the script checks first:
 
-| Requirement | Status on this machine (2026-11-26) |
+| Requirement | On the reference laptop (2026-11-30) |
 |---|---|
-| CUDA toolkit (nvcc) | 13.5 installed, so the script picks the `cu130` PyTorch wheels |
-| MSVC C++ build tools | VS 2022 Build Tools installed |
+| CUDA toolkit (nvcc) | 13.5, so the script picks the `cu130` PyTorch wheels |
+| MSVC C++ build tools | VS 2022 Build Tools |
 | git | installed |
-| `uv` | **missing**: install it with the winget line above |
-| RTX 5060 powered on | **off**: Windows lists it with status *Unknown*. The G14's *Eco* GPU mode cuts power to the dGPU. Switch to *Standard* or *Ultimate* in Armoury Crate / G-Helper, and keep the charger plugged in while training. |
+| `uv` | installed into `capture/.venv` with `pip install uv` (no installer needed); `winget install astral-sh.uv` also works |
+| RTX 5060 powered on | The G14's *Eco* GPU mode cuts power to the dGPU: switch to *Standard* or *Ultimate* in Armoury Crate / G-Helper and keep the charger plugged in while training. `-WithoutGpu` installs anyway and skips the GPU test |
 
-The script creates `capture/.venv-train` and clones gsplat at tag `v1.5.3` into `capture/third_party/gsplat`. It installs the example trainer's requirements inside the VS x64 build environment, then runs `scripts/gsplat_smoke.py` to build the kernels and render a test frame. Flags you may need:
+The script creates `capture/.venv-train` (with its own Python in `capture/.python`), clones gsplat at tag `v1.5.3` into `capture/third_party/gsplat`, and compiles gsplat's CUDA kernels into `capture/.torch-extensions` (about 3 minutes), where `train` finds them. It installs the example trainer's requirements inside the VS x64 build environment, then runs `scripts/gsplat_smoke.py` to build the kernels and render a test frame. Flags you may need:
 
 - `-Cuda cu128`: use PyTorch's CUDA 12.8 wheels. You also need the CUDA 12.8 toolkit on PATH, because the toolkit's major version must match the wheels'.
 - `-GsplatRef main`: newer gsplat. Try this if the v1.5.3 kernels don't compile with CUDA 13.
 - `-Torch` / `-TorchVision`: pin other versions.
 
 > **Alternative:** WSL2 with Ubuntu usually installs PyTorch and gsplat with fewer surprises. Run `wsl --install`, install the CUDA toolkit for WSL, then `pip install torch gsplat`. Point `spectra-capture train --python` at that interpreter, or run the trainer there directly. The rest of the pipeline stays on Windows.
+
+**Windows fixes the script (and `train`) apply.** gsplat v1.5.3 and its tools were written for Linux first. On
+Windows with CUDA 13 they need:
+
+| Problem | Fix |
+|---|---|
+| CUDA 13's headers refuse MSVC's traditional preprocessor (`fatal error C1189`) | `CL=/Zc:preprocessor` for every build |
+| gsplat's JIT build passes GCC flags to MSVC (`D8021 /Wno-attributes`) | patch `_backend.py` to use `/O2` on Windows, as its `setup.py` already does |
+| Two kernel instantiations differ from the header only in top-level `const`, which MSVC mangles (`LNK2019`, 38 symbols) | drop the `const` in the instantiations |
+| PyTorch can't find `ninja` | put the training venv's `Scripts` on PATH |
+| gsplat's pycolmap reads 8-byte counts as 4-byte on Windows | patch `scene_manager.py` (`PYCOLMAP_FIXES` in `train.py`) |
+
+All of them are idempotent and listed in `src/spectra_capture/train.py`.
+
 
 ## Try it first with the demo house
 
@@ -261,11 +275,11 @@ Floor names you edit in `scene.json` are kept when `web` is re-run. `measure` po
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-The 36 tests cover:
+The 38 tests cover:
 
 - posed import against ground truth: camera positions to 2 mm, registration under 3 mm rms, both matrix layouts,
   zip exports, re-runs, wrong-axis detection, a missing mesh, and zip entries that try to escape the project
-- the COLMAP model gsplat reads, the pycolmap Windows fix, and training on phone poses in metres
+- the COLMAP model gsplat reads, the Windows build fixes (pycolmap, gsplat flags and instantiations, CL), and training on phone poses in metres
 - the app server: token, cookie and Host checks, which project files may be served, measurement validation,
   background jobs, writing only to paths chosen in a save dialog, moving projects to the trash
 - SH rotation (exact to 1e-9 for degrees 1-3), covariance transforms and quaternion maths
@@ -276,9 +290,9 @@ The 36 tests cover:
 
 ## Not verified yet
 
-- **Real exports and real training.** The posed importer follows the documented 3d Scanner App and nerfstudio
-  layouts and was tested on synthetic exports. gsplat and COLMAP haven't run on this machine (no training venv, dGPU
-  in Eco mode). The dataset was loaded with gsplat's own COLMAP reader, after the fix below.
+- **Real exports.** The posed importer follows the documented 3d Scanner App and nerfstudio layouts and was tested on
+  synthetic exports. Training on them works (RTX 5060, CUDA 13.5): a 3,000-step quick run took about 3 minutes and
+  the splat landed on the mesh with an identity transform. COLMAP (video route only) hasn't run here.
 - **The pycolmap fix.** gsplat's trainer reads COLMAP models with a pycolmap fork that unpacks 8-byte counts with
   `struct` "L", which is 4 bytes on Windows, so it can't read any binary model there. `train` patches the training
   venv's copy before each run (see `PYCOLMAP_FIXES` in `train.py`).

@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.4.1 (2026-11-30)
+
+Splat training now installs and runs on Windows 11 with CUDA 13, verified end to end on an RTX 5060 laptop: from the
+app's Process panel and from the command line.
+
+### Training setup
+
+- `setup-train.ps1`:
+  - keeps uv's Python in `capture/.python` and gsplat's compiled kernels in `capture/.torch-extensions`, so the
+    training environment is self-contained and unaffected by sandboxed hosts that redirect `%APPDATA%`
+  - finds `uv` in `capture/.venv` (`pip install uv`, no installer needed)
+  - adds `-WithoutGpu` for laptops in Eco mode
+  - builds the kernels exactly as training uses them, so the first training run doesn't rebuild them
+- Windows build fixes, applied by the setup script and before each `train`:
+  - `/Zc:preprocessor` for CUDA 13's headers
+  - MSVC flags for gsplat's JIT build
+  - matching `const` in two gsplat kernel instantiations (LNK2019)
+  - the training venv on PATH for `ninja`
+
+### Workspace
+
+- Measurement labels stayed put only while the view was centred on the world origin. The label layer is now pinned
+  to the canvas.
+
+### Docs and demo data
+
+- The synthetic iPhone export walks a second loop that looks across the room and down at the floor, so its trained
+  splat has no gaps.
+- New README images: a gsplat-trained living room, the splat with the mesh wireframe, measuring on the mesh, training
+  in progress; a new banner; performance figures from the reference laptop.
+
+### Tests
+
+62 passing: 38 capture and app, 24 workspace.
+
 ## 0.4.0 (2026-11-30)
 
 Spectra is now a local scan-and-measure application. It needs an iPhone to capture and one computer to process,

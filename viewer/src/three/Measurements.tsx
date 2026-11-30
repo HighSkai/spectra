@@ -204,7 +204,9 @@ function Labels({ items, texts, selected }: { items: Measurement[]; texts: Recor
     }
   });
   return (
-    <Html fullscreen zIndexRange={[40, 10]} style={{ pointerEvents: "none" }}>
+    // Pinned to the canvas: drei otherwise moves a fullscreen layer with the projected world origin.
+    <Html fullscreen calculatePosition={(_o, _c, s) => [s.width / 2, s.height / 2]} zIndexRange={[40, 10]}
+          style={{ pointerEvents: "none" }}>
       <div className="label-layer">
         {items.map((m) => (
           <button key={m.id} ref={(el) => {

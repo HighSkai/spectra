@@ -254,13 +254,23 @@ def _look(eye: np.ndarray, target: np.ndarray) -> np.ndarray:
 
 
 def demo_camera_path(n: int) -> list[np.ndarray]:
-    """A slow loop through the ground-floor living room, looking out at the walls and furniture."""
+    """A scan of the ground-floor living room, the way you'd walk it with a phone.
+
+    First half: a slow loop through the middle of the room, looking out at the walls and furniture.
+    Second half: a wider loop along the walls, looking back across the room and down at the floor.
+    """
     out = []
-    for i in range(n):
-        a = 2 * np.pi * i / n
+    half = (n + 1) // 2
+    for i in range(half):
+        a = 2 * np.pi * i / half
         eye = np.array([-2.6 + 1.3 * np.cos(a), 1.35 + 0.1 * np.sin(3 * a), 0.2 + 1.6 * np.sin(a)])
         look = a + np.pi / 2 + 0.5 * np.sin(2 * a)
         target = eye + np.array([np.cos(look) * 3.0, -0.45, np.sin(look) * 3.0])
+        out.append(_look(eye, target))
+    for i in range(n - half):
+        a = 2 * np.pi * (i + 0.5) / (n - half)
+        eye = np.array([-2.6 + 2.6 * np.cos(a), 1.55 + 0.1 * np.sin(2 * a), 0.2 + 3.0 * np.sin(a)])
+        target = np.array([-2.6 + 0.8 * np.cos(a + 2.2), 0.2, 0.2 + 1.0 * np.sin(a + 2.2)])
         out.append(_look(eye, target))
     return out
 

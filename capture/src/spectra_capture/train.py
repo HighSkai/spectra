@@ -41,6 +41,16 @@ def default_python() -> Path:
     return venv / ("Scripts/python.exe" if IS_WINDOWS else "bin/python")
 
 
+def kernel_cache_dir() -> Path:
+    """Where PyTorch caches gsplat's compiled CUDA kernels (TORCH_EXTENSIONS_DIR).
+
+    Inside capture/ rather than %LOCALAPPDATA%: self-contained, shared by the app, the command line and
+    setup-train.ps1, and unaffected by sandboxed hosts that redirect AppData (ninja's relative header
+    paths then resolve elsewhere and every run rebuilds the C++ files).
+    """
+    return CAPTURE_DIR / ".torch-extensions"
+
+
 def default_gsplat() -> Path:
     return CAPTURE_DIR / "third_party" / "gsplat"
 
@@ -172,6 +182,72 @@ def patch_pycolmap(python: Path) -> None:
         log.info(f"patched pycolmap for Windows / numpy 2 ({n} fixes in {f.name})")
 
 
+# gsplat compiles its CUDA kernels on first use (JIT). Two things in v1.5.3 break that with MSVC:
+#  1. The JIT path passes GCC-only flags for the C++ files ("D8021 invalid numeric argument
+#     '/Wno-attributes'"); gsplat's own setup.py already skips them on Windows.
+#  2. Two explicit template instantiations put `const` on by-value parameters that the header
+#     declares without it. Standard C++ ignores top-level const there, but MSVC encodes it in the
+#     symbol name, so linking fails with LNK2019 for 38 launch_* kernels. Dropping it is a no-op
+#     everywhere else.
+_GSPLAT_CFLAGS = re.compile(r'extra_cflags = \[opt_level, "-Wno-attributes"\](?! if os\.name)')
+_GSPLAT_CFLAGS_FIX = 'extra_cflags = [opt_level, "-Wno-attributes"] if os.name != "nt" else ["/O2"]  # spectra: MSVC'
+_GSPLAT_INSTANTIATIONS = {
+    "RasterizeToPixels2DGSBwd.cu": re.compile(
+        r"const (at::Tensor (?:v_means2d|v_ray_transforms|v_colors|v_opacities|v_normals|v_densify)\b)"),
+    "RasterizeToPixelsFromWorld3DGSFwd.cu": re.compile(
+        r"const ((?:ShutterType rs_type|at::Tensor (?:renders|alphas|last_ids))\b)"),
+}
+
+
+def patch_gsplat_source(text: str) -> tuple[str, int]:
+    """Fix 1 (backend flags). Matches the expression itself, so CRLF checkouts don't matter."""
+    return _GSPLAT_CFLAGS.subn(_GSPLAT_CFLAGS_FIX, text)
+
+
+def patch_gsplat_instantiations(text: str, pattern: re.Pattern) -> tuple[str, int]:
+    """Fix 2, only inside the `#define __INS__` ... `#undef __INS__` block."""
+    a = text.find("#define __INS__")
+    b = text.find("#undef __INS__", a)
+    if a < 0 or b < 0:
+        return text, 0
+    block, n = pattern.subn(r"\1", text[a:b])
+    return text[:a] + block + text[b:], n
+
+
+def _read_keep_eol(f: Path) -> str:
+    with open(f, encoding="utf-8", newline="") as fh:  # keep CRLF as is; it is written back unchanged
+        return fh.read()
+
+
+def patch_gsplat(gsplat_dir: Path) -> int:
+    """Apply both fixes to a gsplat checkout (idempotent). Returns the number of edits."""
+    cuda = gsplat_dir / "gsplat" / "cuda"
+    edits = []
+    f = cuda / "_backend.py"
+    if f.exists():
+        edits.append((f, *patch_gsplat_source(_read_keep_eol(f))))
+    for name, pattern in _GSPLAT_INSTANTIATIONS.items():
+        f = cuda / "csrc" / name
+        if f.exists():
+            edits.append((f, *patch_gsplat_instantiations(_read_keep_eol(f), pattern)))
+    total = 0
+    for f, text, n in edits:
+        if n:
+            f.write_text(text, encoding="utf-8", newline="")
+            total += n
+    if total:
+        log.info(f"patched gsplat for MSVC ({total} edits)")
+    return total
+
+
+def msvc_cl_flags(current: str) -> str:
+    """%CL% for gsplat's JIT kernel build: CUDA 13's CCCL headers need MSVC's conforming preprocessor.
+
+    cl.exe reads extra options from %CL%, including when nvcc runs it for host code.
+    """
+    return current if "Zc:preprocessor" in current else f"/Zc:preprocessor {current}".strip()
+
+
 def latest_ply(result_dir: Path) -> Path | None:
     plys = sorted((result_dir / "ply").glob("point_cloud_*.ply"),
                   key=lambda p: int(re.findall(r"\d+", p.stem)[-1]))
@@ -208,7 +284,15 @@ def train(paths: ScenePaths, *, preset: str = "8gb", python: Path | None = None,
             log.info("using the Visual Studio x64 build environment for CUDA kernel compilation")
         env.setdefault("DISTUTILS_USE_SDK", "1")
         env["PYTHONUTF8"] = "1"
+        env["CL"] = msvc_cl_flags(env.get("CL", ""))
+        # as if the training venv were activated: PyTorch's kernel build runs `ninja` from PATH
+        env["PATH"] = str(Path(python).parent) + os.pathsep + env.get("PATH", "")
+        # gsplat's compiled kernels are cached next to the training venv (the same place setup-train.ps1
+        # builds them), so they are built once, not again for every new environment.
+        env.setdefault("TORCH_EXTENSIONS_DIR", str(kernel_cache_dir()))
         patch_pycolmap(python)
+        if IS_WINDOWS:
+            patch_gsplat(gsplat_dir)
         rc, help_text = capture_output([python, trainer, "mcmc", "--help"], env=env, timeout=600)
         if rc != 0:
             raise ToolError("the trainer failed to start:\n" + help_text[-3000:])

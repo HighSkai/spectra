@@ -3,12 +3,12 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/release-v0.4.0-31a8ff?labelColor=2b2b2b" alt="Release v0.4.0">
+  <img src="https://img.shields.io/badge/release-v0.4.1-31a8ff?labelColor=2b2b2b" alt="Release v0.4.1">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-31a8ff?labelColor=2b2b2b" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/python-3.11+-31a8ff?labelColor=2b2b2b" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/viewer-three.js%20%2B%20Spark-31a8ff?labelColor=2b2b2b" alt="three.js and Spark">
   <img src="https://img.shields.io/badge/training-gsplat-31a8ff?labelColor=2b2b2b" alt="gsplat">
-  <img src="https://img.shields.io/badge/tests-60%20passing-2d9d78?labelColor=2b2b2b" alt="60 tests passing">
+  <img src="https://img.shields.io/badge/tests-62%20passing-2d9d78?labelColor=2b2b2b" alt="62 tests passing">
   <img src="https://img.shields.io/badge/runs-100%25%20local-2d9d78?labelColor=2b2b2b" alt="Runs entirely on your computer">
 </p>
 
@@ -22,6 +22,7 @@
   <a href="#features">Features</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#accuracy">Accuracy</a> ·
+  <a href="#performance">Performance</a> ·
   <a href="#install">Install</a> ·
   <a href="#capturing">Capturing</a> ·
   <a href="#using-spectra">Using Spectra</a> ·
@@ -29,8 +30,21 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/measure-3d.png" alt="The Spectra workspace: a demo house cut open with the section box, four measurements and the wall-to-wall properties" width="100%">
+  <img src="docs/assets/screenshots/living-room-splat.png" alt="The Spectra workspace: a Gaussian splat trained with gsplat, cut open with the section box, with four measurements taken on the LiDAR mesh underneath" width="100%">
 </p>
+
+<table>
+  <tr>
+    <th width="33%">Capture</th>
+    <th width="33%">Train</th>
+    <th width="33%">Measure</th>
+  </tr>
+  <tr>
+    <td>One LiDAR scan with an iPhone. Photos, depth and the phone's camera poses come out of a single export.</td>
+    <td>gsplat on your NVIDIA GPU, directly on the phone's poses. A quick splat of one room takes about 6 minutes.</td>
+    <td>On the LiDAR mesh, with plane-fit snapping, scale calibration and a ± on every value.</td>
+  </tr>
+</table>
 
 ## About
 
@@ -67,8 +81,12 @@ that shows the cursor position.
   - Pose layout (row- or column-major) and camera axes are detected from the data. Depth from different photos has
     to agree, so a wrong convention can't slip through.
 - **Processing panel.** Each step runs in the background with progress, a log, cancel and re-run.
-  - Steps: import, train (gsplat MCMC, tuned for 8 GB GPUs), check alignment, build.
+  - Steps: import, train, check alignment, build.
   - The project opens for measuring as soon as the mesh is ready. The splat is added when training finishes.
+- **Splat training** with gsplat's MCMC strategy, which keeps a hard cap on the number of Gaussians, so it fits in
+  8 GB of video memory.
+  - Presets: `quick` (7,000 steps, a preview in minutes), `8gb` (30,000 steps, the default) and `6gb`.
+  - The splat is trained in the mesh's frame and in metres, so it needs no alignment afterwards.
 - **Other inputs.**
   - A LiDAR mesh on its own (OBJ, GLB, PLY).
   - A mesh plus a separate walkthrough video, with COLMAP solving the video's poses and ICP aligning them.
@@ -115,39 +133,49 @@ that shows the cursor position.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/assets/screenshots/floor-plan.png" alt="Top view with the section box cutting the ceiling away, showing a floor plan with measurements"></td>
-    <td width="50%"><img src="docs/assets/screenshots/splat.png" alt="The same measurements drawn over the Gaussian splat"></td>
+    <td width="50%"><img src="docs/assets/screenshots/trained-splat.png" alt="A Gaussian splat of a living room trained with gsplat, cut open with the section box"></td>
+    <td width="50%"><img src="docs/assets/screenshots/splat-mesh-overlay.png" alt="The splat with the LiDAR mesh wireframe drawn over it"></td>
   </tr>
   <tr>
-    <td><sub><b>Floor plan.</b> Top view, section box cut above the ground floor. The width, depth and floor area all
-    snapped exactly: 7.000 m, 8.000 m and 56.00 m².</sub></td>
-    <td><sub><b>Splat view.</b> The same measurements over the Gaussian splat. They are taken on the mesh underneath,
-    so the splat can be as fuzzy as it likes.</sub></td>
+    <td><sub><b>Trained splat.</b> 374k Gaussians from 144 phone photos and 7,000 gsplat steps (6 minutes on an RTX
+    5060). The section box cuts the ceiling away.</sub></td>
+    <td><sub><b>Splat + mesh.</b> The LiDAR mesh as a wireframe over the splat. They line up with no alignment step,
+    because the splat was trained on the phone's poses.</sub></td>
   </tr>
   <tr>
+    <td><img src="docs/assets/screenshots/mesh-measure.png" alt="The same room as a shaded LiDAR mesh with measurements"></td>
+    <td><img src="docs/assets/screenshots/floor-plan.png" alt="Top view of the demo house as a floor plan with measurements"></td>
+  </tr>
+  <tr>
+    <td><sub><b>Measuring on the mesh.</b> Room width (wall to wall), depth (edge to edge), table height and floor
+    area, each clicked a few centimetres off and snapped to exactly 7.000 m, 8.000 m, 0.750 m and 56.00 m².</sub></td>
+    <td><sub><b>Floor plan.</b> Top view of the two-storey demo house, cut above the ground floor.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/screenshots/processing.png" alt="The Process panel 15 percent into training a splat"></td>
     <td><img src="docs/assets/screenshots/calibrate.png" alt="The Calibrate Scale dialog"></td>
-    <td><img src="docs/assets/screenshots/new-project.png" alt="The New Project dialog with the iPhone capture option selected"></td>
   </tr>
   <tr>
-    <td><sub><b>Calibration.</b> Type the real length of any measurement; every length in the project is scaled to
-    match.</sub></td>
+    <td><sub><b>Processing.</b> A full 30,000-step training run started from the Process panel, 15 % in, with progress
+    read from the trainer.</sub></td>
+    <td><sub><b>Calibration.</b> Type the real length of any measurement; every length and area in the project is
+    scaled to match.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/screenshots/new-project.png" alt="The New Project dialog with the iPhone capture option selected"></td>
+    <td><img src="docs/assets/screenshots/home.png" alt="The start screen with three recent projects"></td>
+  </tr>
+  <tr>
     <td><sub><b>New project.</b> Pick the phone's export (zip or folder). The mesh is found inside it, or picked
     separately.</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/assets/screenshots/processing.png" alt="The Process panel importing a capture"></td>
-    <td><img src="docs/assets/screenshots/home.png" alt="The start screen with recent projects"></td>
-  </tr>
-  <tr>
-    <td><sub><b>Processing.</b> Import, train, check alignment, build, in the background. This machine has no
-    training set up, so the project opens with the mesh for measuring.</sub></td>
-    <td><sub><b>Start screen.</b> Recent projects with thumbnails, the demo house, and the capture guide.</sub></td>
+    <td><sub><b>Start screen.</b> Recent projects with thumbnails, the demo house and the capture guide.</sub></td>
   </tr>
 </table>
 
 > [!NOTE]
-> The screenshots show the built-in synthetic demo house and a synthetic phone export of it. Spectra hasn't been run
-> on a real iPhone scan yet (see [Not verified yet](#not-verified-yet)).
+> The screenshots use synthetic data: the built-in demo house, and a simulated iPhone export of its living room (144
+> photos with LiDAR depth and camera poses). The splats are real gsplat training runs on that export. Spectra hasn't
+> been run on a real iPhone scan yet (see [Not verified yet](#not-verified-yet)).
 
 ## Accuracy
 
@@ -161,6 +189,7 @@ possible on top of that, and removes noise where it can. Here is what the tests 
 | Edge snap where a wall meets the floor | within **3 mm** |
 | Fitted-surface snap on a noisy wall | within **1.5 mm** of the true plane |
 | Photos registered to the mesh (synthetic phone export, 1 mm depth steps) | **1.4 mm** rms; camera positions to 0.01 mm |
+| Splat trained on the phone's poses (gsplat, 7,000 steps), with no alignment step | lands on the mesh: identity transform, scale 1.0000 |
 | Demo house, clicked about 3 cm off target in the app | 7.000 m, 8.000 m, 0.750 m and 56.00 m², all exact |
 
 The real limit is the scan itself:
@@ -180,6 +209,22 @@ For the best results:
 1. Calibrate against the longest known length you have.
 2. Use **Wall to wall** for room sizes.
 3. Leave **Edges** snapping on, so corners land where the walls meet rather than on the rounded LiDAR corner.
+
+## Performance
+
+Measured on the reference laptop: an ASUS ROG Zephyrus G14 with an RTX 5060 Laptop GPU (8 GB), Windows 11, CUDA 13.5.
+The data is the simulated living-room export (144 photos at 384×288).
+
+| Step | Time |
+|---|---|
+| Import the capture: check poses, pick frames, register to the mesh | 9 s |
+| Train, `quick` preset (7,000 steps, up to 400k Gaussians) | 6 min |
+| Train, `8gb` preset (30,000 steps, up to 1.2M Gaussians) | about 20 min (25 steps per second, measured on a 72-photo scan) |
+| Build the scene (cleaned splat as SPZ, meshes) | 13 s |
+| Compile gsplat's CUDA kernels (once, during setup) | about 3 min |
+
+Real phone photos are larger (up to 1600 px on the long side after import), so expect training to take a few times
+longer. The workspace runs at the display's refresh rate with the splat, the mesh and the measurements on screen.
 
 ## Install
 
@@ -209,7 +254,15 @@ Use `-NoShortcut` to skip the shortcut. To run without it:
 .\capture\.venv\Scripts\spectra.exe
 ```
 
-Splat training is a separate, larger install (about 3 GB, plus 10-20 minutes compiling the CUDA kernels):
+Splat training is a separate, larger install: PyTorch and gsplat (about 3 GB of downloads), then about 3 minutes to
+compile gsplat's CUDA kernels. Everything stays inside `capture\`:
+
+- the training venv (`.venv-train`) and its Python (`.python`)
+- gsplat (`third_party\gsplat`)
+- the compiled kernels (`.torch-extensions`)
+
+The script also applies the fixes gsplat and its COLMAP reader need on Windows with MSVC and CUDA 13. On laptops that
+switch the GPU off (Eco mode), `-WithoutGpu` installs everything and skips the GPU test.
 
 ```powershell
 .\capture\scripts\setup-train.ps1 -CheckOnly
@@ -330,7 +383,7 @@ docs/            decisions, logo, banner and screenshots
 
 | Suite | Tests | Covers |
 |---|---|---|
-| Capture and app (`capture/`, pytest) | 36 | posed import, matrix layouts, axis detection, registration and camera positions against ground truth, zip safety, the COLMAP model, the pycolmap fix, the app server's access control, projects, jobs and measurements, plus the 0.3 pipeline tests |
+| Capture and app (`capture/`, pytest) | 38 | posed import, matrix layouts, axis detection, registration and camera positions against ground truth, zip safety, the COLMAP model, the Windows build fixes for gsplat and pycolmap, the app server's access control, projects, jobs and measurements, plus the 0.3 pipeline tests |
 | Workspace (`viewer/`, vitest) | 24 | units and parsing, plane fitting, plane intersections, areas, every measurement type, calibration, CSV export, snapping on a noisy scan, the section box, walk physics |
 
 ```powershell
@@ -347,10 +400,9 @@ npm --prefix viewer test
   - The 3d Scanner App reader follows that app's documented "All Data" layout. It was tested against synthetic exports
     in both matrix layouts and both axis conventions, and it checks its guesses against the data.
   - The first real export is still the real test, and the import log reports what it detected.
-- **Training.** gsplat hasn't run on this machine yet: the training environment isn't installed, and the dGPU was in
-  Eco mode.
-  - The dataset Spectra writes was loaded with gsplat's own COLMAP reader.
-  - That reader needed a fix to read binary models on Windows, which Spectra applies automatically.
+- **Training on real photos.** Training works end to end on the reference laptop, from the app's Process panel as
+  well as the command line. The splats so far come from simulated photos. Real phone photos will take longer and
+  will show how much detail a full 30,000-step run brings out.
 - **Other systems.** Only Windows has been tried. The Python and web code is portable, but the setup scripts and the
   native window are Windows-first.
 
@@ -358,6 +410,7 @@ npm --prefix viewer test
 
 - [x] Local application with native window, projects and background processing
 - [x] Posed iPhone import, splat training on phone poses, measuring with plane-fit snapping and calibration
+- [x] GPU training verified on Windows 11 (RTX 5060, CUDA 13.5), installed by one script
 - [ ] First real iPhone scan end to end (import, train, measure, compare with a tape)
 - [ ] Measure directly on the splat where the mesh has holes (glass, mirrors)
 - [ ] Orthographic views and a printable floor plan export (PDF / DXF)

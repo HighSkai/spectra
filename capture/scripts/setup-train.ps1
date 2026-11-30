@@ -16,6 +16,8 @@
   .\scripts\setup-train.ps1 -CheckOnly      # only report what is missing
   .\scripts\setup-train.ps1                 # full install (downloads ~3 GB, compiles ~10-20 min)
   .\scripts\setup-train.ps1 -Cuda cu128     # force the CUDA 12.8 wheels (with CUDA 12.8 toolkit)
+  .\scripts\setup-train.ps1 -WithoutGpu    # install while the dGPU is off; test later with
+                                            #   .venv-train\Scripts\python.exe scripts\gsplat_smoke.py
 #>
 [CmdletBinding()]
 param(
@@ -26,13 +28,17 @@ param(
   [string]$GsplatRef = 'v1.5.3',
   [string]$CudaArch = '12.0',       # RTX 5060 = Blackwell sm_120
   [switch]$CheckOnly,
-  [switch]$SkipSmokeTest
+  [switch]$SkipSmokeTest,
+  [switch]$WithoutGpu               # the dGPU may be off (Eco mode): install anyway, skip the GPU test
 )
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 $Venv = Join-Path $Root '.venv-train'
 $Py = Join-Path $Venv 'Scripts\python.exe'
 $Gsplat = Join-Path $Root 'third_party\gsplat'
+# uv's own Python lives next to the venv: self-contained, and outside %APPDATA%, which some sandboxed
+# (MSIX-packaged) hosts redirect, leaving uv's version link pointing at a folder that isn't there.
+if (-not $env:UV_PYTHON_INSTALL_DIR) { $env:UV_PYTHON_INSTALL_DIR = Join-Path $Root '.python' }
 
 function Write-Step($m) { Write-Host "==> $m" -ForegroundColor Cyan }
 function Write-Ok($m) { Write-Host "  ok $m" -ForegroundColor Green }
@@ -53,8 +59,10 @@ $pnp = Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Where-Object
 if ($gpu) { Write-Ok "GPU: $($gpu.Name) (driver $($gpu.DriverVersion))" }
 elseif ($pnp) {
   # Laptops like the ROG Zephyrus G14 can power the dGPU off entirely (Eco / iGPU-only mode).
-  $problems.Add("$($pnp.FriendlyName) is installed but switched off (status: $($pnp.Status)). Set the GPU mode " +
-    'to Standard or Ultimate in Armoury Crate / G-Helper (Eco mode disables the dGPU), plug in the charger, and re-run.')
+  $msg = "$($pnp.FriendlyName) is installed but switched off (status: $($pnp.Status)). Set the GPU mode " +
+    'to Standard or Ultimate in Armoury Crate / G-Helper (Eco mode disables the dGPU) and plug in the charger.'
+  if ($WithoutGpu) { Write-Problem "$msg Installing anyway (-WithoutGpu); the GPU test is skipped."; $SkipSmokeTest = $true }
+  else { $problems.Add("$msg Then re-run, or pass -WithoutGpu to install now and test later.") }
 }
 else { $problems.Add('No NVIDIA GPU found') }
 
@@ -86,8 +94,11 @@ else {
     '--override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"')
 }
 
-if (Get-Command uv -ErrorAction SilentlyContinue) { Write-Ok 'uv' }
-else { $problems.Add('uv not found (winget install --id=astral-sh.uv -e) - it fetches Python 3.12 for the venv') }
+# uv: on PATH, or installed into Spectra's own venv (pip install uv), which needs no installer.
+$appUv = Join-Path $Root '.venv\Scripts\uv.exe'
+if (-not (Get-Command uv -ErrorAction SilentlyContinue) -and (Test-Path $appUv)) { $env:PATH = "$(Split-Path $appUv);$env:PATH" }
+if (Get-Command uv -ErrorAction SilentlyContinue) { Write-Ok "uv ($((Get-Command uv).Source))" }
+else { $problems.Add('uv not found: run capture\.venv\Scripts\python.exe -m pip install uv (or winget install --id=astral-sh.uv -e)') }
 
 if ($problems.Count -gt 0) {
   foreach ($p in $problems) { Write-Problem $p }
@@ -104,12 +115,17 @@ cmd /c "`"$vcvars`" >nul && set" | ForEach-Object {
   if ($_ -match '^([^=]+)=(.*)$') { Set-Item -Path "env:$($matches[1])" -Value $matches[2] }
 }
 $env:DISTUTILS_USE_SDK = '1'
+# CUDA 13's CCCL headers refuse MSVC's traditional preprocessor. cl.exe reads extra options from %CL%,
+# also when nvcc runs it for the host code, so this reaches every CUDA extension build.
+if ($env:CL -notmatch 'Zc:preprocessor') { $env:CL = "/Zc:preprocessor $env:CL".Trim() }
 if (-not $env:TORCH_CUDA_ARCH_LIST) { $env:TORCH_CUDA_ARCH_LIST = $CudaArch }
 Write-Ok "cl.exe: $((Get-Command cl).Source)"
 
 # ------------------------------------------------------------------ venv + torch
 Write-Step "Creating $Venv (Python $Python)"
 if (-not (Test-Path $Py)) { Invoke-Native 'uv venv' { uv venv --python $Python $Venv } }
+# The venv's tools (ninja for PyTorch's extension builds) must be on PATH, as if it were activated.
+$env:PATH = "$(Join-Path $Venv 'Scripts');$env:PATH"
 
 Write-Step "Installing torch $Torch + torchvision $TorchVision ($Cuda)"
 Invoke-Native 'torch install' {
@@ -139,6 +155,19 @@ $tmpReq = Join-Path $env:TEMP 'spectra-gsplat-requirements.txt'
 $req | Set-Content -Encoding ascii $tmpReq
 Write-Step 'Trainer requirements (fused-ssim compiles a CUDA extension, this takes a few minutes)'
 Invoke-Native 'trainer requirements' { uv pip install --python $Py --no-build-isolation -r $tmpReq }
+
+# gsplat v1.5.3 needs two small fixes to compile with MSVC (see GSPLAT_FIXES notes in train.py).
+$appPy = Join-Path $Root '.venv\Scripts\python.exe'
+if (-not (Test-Path $appPy)) { throw 'Run setup.ps1 first (it creates capture\.venv, which patches gsplat for Windows)' }
+Invoke-Native 'gsplat Windows fixes' {
+  & $appPy -c "import sys; from pathlib import Path; from spectra_capture.train import patch_gsplat; patch_gsplat(Path(sys.argv[1]))" $Gsplat
+}
+
+# Build the kernels exactly as `spectra-capture train` will use them: same cache folder
+# (kernel_cache_dir() in train.py), and the GPU's own architecture detected by PyTorch rather than
+# the list used for installing, so training doesn't rebuild them.
+$env:TORCH_EXTENSIONS_DIR = Join-Path $Root '.torch-extensions'
+Remove-Item Env:TORCH_CUDA_ARCH_LIST -ErrorAction SilentlyContinue
 
 # ------------------------------------------------------------------ smoke test
 if (-not $SkipSmokeTest) {

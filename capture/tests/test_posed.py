@@ -11,7 +11,8 @@ from spectra_capture import posed, synth
 from spectra_capture.geometry import Similarity, quat_to_rotmat
 from spectra_capture.paths import ScenePaths
 from spectra_capture.tools import ToolError
-from spectra_capture.train import build_command, dataset_for, patch_pycolmap_source
+from spectra_capture.train import (_GSPLAT_INSTANTIATIONS, build_command, dataset_for, msvc_cl_flags,
+                                   patch_gsplat_instantiations, patch_gsplat_source, patch_pycolmap_source)
 
 FRAMES = 36
 
@@ -122,3 +123,23 @@ def test_pycolmap_patch():
     out, n = patch_pycolmap_source(src)
     assert n == 4 and "'L'" not in out and "uint64(-1)" not in out
     assert patch_pycolmap_source(out)[1] == 0  # idempotent
+
+
+def test_windows_build_fixes():
+    src = '        opt_level = "-O3"\r\n        extra_cflags = [opt_level, "-Wno-attributes"]\r\n'  # CRLF checkout
+    out, n = patch_gsplat_source(src)
+    assert n == 1 and 'os.name != "nt" else ["/O2"]' in out
+    assert patch_gsplat_source(out)[1] == 0  # idempotent
+    assert msvc_cl_flags("") == "/Zc:preprocessor"
+    assert msvc_cl_flags("/W3 /Zc:preprocessor") == "/W3 /Zc:preprocessor"
+
+
+def test_gsplat_instantiation_fix():
+    src = ("void f(const at::Tensor v_means2d) {}\r\n#define __INS__(CDIM) \\\r\n"
+           "    const at::optional<at::Tensor> v_means2d_abs, \\\r\n    const at::Tensor v_means2d, \\\r\n"
+           "    const at::Tensor v_densify \\\r\n#undef __INS__\r\n")
+    out, n = patch_gsplat_instantiations(src, _GSPLAT_INSTANTIATIONS["RasterizeToPixels2DGSBwd.cu"])
+    assert n == 2
+    assert "void f(const at::Tensor v_means2d)" in out  # outside the macro: untouched
+    assert "const at::optional<at::Tensor> v_means2d_abs" in out and "    at::Tensor v_densify" in out
+    assert patch_gsplat_instantiations(out, _GSPLAT_INSTANTIATIONS["RasterizeToPixels2DGSBwd.cu"])[1] == 0
