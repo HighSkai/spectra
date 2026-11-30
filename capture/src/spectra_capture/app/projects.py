@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .. import runtime
 from ..paths import ScenePaths
 from ..train import default_gsplat, default_python
 
@@ -56,10 +57,12 @@ def slugify(name: str) -> str:
 
 def training_status() -> tuple[bool, str]:
     py, gs = default_python(), default_gsplat() / "examples" / "simple_trainer.py"
+    how = "use Process > Set Up GPU Training" if runtime.FROZEN else \
+        "use Process > Set Up GPU Training, or run capture\\scripts\\setup-train.ps1"
     if not py.exists():
-        return False, "Training isn't set up yet: run capture\\scripts\\setup-train.ps1 (needs an NVIDIA GPU)"
+        return False, f"Training isn't set up yet: {how} (needs an NVIDIA GPU)"
     if not gs.exists():
-        return False, "gsplat is missing: run capture\\scripts\\setup-train.ps1"
+        return False, f"gsplat is missing: {how}"
     return True, "ready"
 
 

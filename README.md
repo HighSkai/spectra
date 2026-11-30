@@ -3,12 +3,12 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/release-v0.4.1-31a8ff?labelColor=2b2b2b" alt="Release v0.4.1">
+  <img src="https://img.shields.io/badge/release-v0.5.0-31a8ff?labelColor=2b2b2b" alt="Release v0.5.0">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-31a8ff?labelColor=2b2b2b" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/python-3.11+-31a8ff?labelColor=2b2b2b" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/viewer-three.js%20%2B%20Spark-31a8ff?labelColor=2b2b2b" alt="three.js and Spark">
   <img src="https://img.shields.io/badge/training-gsplat-31a8ff?labelColor=2b2b2b" alt="gsplat">
-  <img src="https://img.shields.io/badge/tests-62%20passing-2d9d78?labelColor=2b2b2b" alt="62 tests passing">
+  <img src="https://img.shields.io/badge/tests-73%20passing-2d9d78?labelColor=2b2b2b" alt="73 tests passing">
   <img src="https://img.shields.io/badge/runs-100%25%20local-2d9d78?labelColor=2b2b2b" alt="Runs entirely on your computer">
 </p>
 
@@ -18,12 +18,17 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/HighSkai/spectra/releases/latest/download/Spectra-win-Setup.exe"><img src="https://img.shields.io/badge/Download-Spectra%20for%20Windows-1473e6?style=for-the-badge&labelColor=2b2b2b" alt="Download Spectra for Windows"></a>
+</p>
+
+<p align="center">
   <a href="#about">About</a> ·
   <a href="#features">Features</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#accuracy">Accuracy</a> ·
   <a href="#performance">Performance</a> ·
   <a href="#install">Install</a> ·
+  <a href="#updates">Updates</a> ·
   <a href="#capturing">Capturing</a> ·
   <a href="#using-spectra">Using Spectra</a> ·
   <a href="#how-it-works">How it works</a>
@@ -57,6 +62,7 @@ Spectra turns one iPhone scan into two things you can use together:
 
 Everything is one application on your PC:
 
+- Install it with one installer. It keeps itself up to date.
 - Import the export from your phone.
 - Spectra processes it in the background, then you measure.
 - A Windows GPU is only needed for the splat. You can measure on the LiDAR mesh without one.
@@ -128,6 +134,16 @@ that shows the cursor position.
 - Units: mm, cm, m, inches, or feet and inches (to 1/16″). Typed lengths parse any of them.
 - Rename, hide and add notes. Unlimited undo and redo, and autosave.
 - Export to CSV (in your units) or JSON (everything, including fitted planes), and save the view as a PNG.
+
+**The application**
+
+- **One installer.** `Spectra-win-Setup.exe` installs Spectra for your Windows user in a few seconds.
+  - No administrator prompt, and no Python or Node.js to install.
+  - It adds Start menu and desktop shortcuts and an entry in Apps & features.
+- **Automatic updates.** Spectra downloads new releases in the background, only the changed files where it can. An
+  update installs when you restart from the notice in the menu bar, or when you close Spectra.
+- **Training setup from the app.** **Process → Set Up GPU Training** installs PyTorch and gsplat into their own folder,
+  which updates leave alone.
 
 ## Screenshots
 
@@ -228,12 +244,53 @@ longer. The workspace runs at the display's refresh rate with the splat, the mes
 
 ## Install
 
-Requirements:
+**Download [Spectra-win-Setup.exe](https://github.com/HighSkai/spectra/releases/latest/download/Spectra-win-Setup.exe)** from the latest release and run it. It installs for your
+Windows user in a few seconds, with Start menu and desktop shortcuts.
 
-- **Windows 10 or 11.** The window uses Microsoft Edge WebView2, which Windows 11 already has.
-- **Python 3.11+** and **Node.js 20+**.
-- **For the splat:** an NVIDIA GPU with 8 GB (tested setup: RTX 5060 laptop), the CUDA toolkit and the
-  Visual Studio C++ build tools.
+- **Windows 10 or 11, 64-bit.** The window uses Microsoft Edge WebView2, which Windows 11 already has.
+- **For the splat:** an NVIDIA GPU with 8 GB (tested: RTX 5060 laptop), the CUDA toolkit 12.8 or newer, and the
+  Visual Studio C++ build tools. Without them, Spectra still imports scans and measures on the LiDAR mesh.
+
+> [!NOTE]
+> The installer isn't code-signed yet, so Windows SmartScreen may warn the first time you run it. Choose
+> **More info → Run anyway**.
+
+**GPU training.** Choose **Process → Set Up GPU Training**. A console window checks the prerequisites, then:
+
+- installs PyTorch and gsplat into `%LOCALAPPDATA%\SpectraTraining` (about 3 GB of downloads)
+- compiles gsplat's CUDA kernels (about 3 minutes)
+- applies the fixes gsplat needs on Windows with MSVC and CUDA 13
+
+To reuse the training setup of a source checkout instead, point **Preferences → GPU training** at its `capture`
+folder.
+
+Try it without a scan: **Try the demo house** on the start screen builds a synthetic two-storey house with a mesh and
+a splat in about 25 seconds.
+
+| What | Where |
+|---|---|
+| The app | `%LOCALAPPDATA%\Spectra` (replaced by each update) |
+| Training environment | `%LOCALAPPDATA%\SpectraTraining` |
+| Projects | `Documents\Spectra`, one folder each |
+| Preferences | `%APPDATA%\Spectra` |
+
+To uninstall, use **Settings → Apps**. That removes the app and the default training environment. Your projects stay.
+
+### Updates
+
+- **Checking.** Spectra looks for a new release 15 seconds after it starts, then every 6 hours while it's open.
+- **Downloading.** It downloads the update in the background. Where it can, that's only the files that changed: a
+  few MB instead of the full 160.
+- **Installing.** A **Restart to update** button appears in the menu bar. Restart now, or keep working: the update
+  installs when you close Spectra.
+- **Help → Check for Updates** checks now and shows the release notes. **Preferences → Updates** turns the automatic
+  checks off.
+- Updates never touch your projects, preferences or the training environment.
+- Spectra won't restart to update while processing runs, so a training run isn't cut off.
+
+### From source
+
+Requirements: Windows 10 or 11, Python 3.11+ and Node.js 20+. The GPU requirements for training are the same.
 
 ```powershell
 git clone https://github.com/HighSkai/spectra.git
@@ -246,23 +303,9 @@ The setup script:
 - creates the Python environment (`capture/.venv`, with pywebview, trimesh, numpy and scipy)
 - installs the pipeline's Node tools (gltfpack, splat-transform)
 - builds the interface
-- adds a **Spectra** shortcut to the desktop and the Start menu
+- adds a **Spectra** shortcut to the desktop and the Start menu (`-NoShortcut` skips it)
 
-Use `-NoShortcut` to skip the shortcut. To run without it:
-
-```powershell
-.\capture\.venv\Scripts\spectra.exe
-```
-
-Splat training is a separate, larger install: PyTorch and gsplat (about 3 GB of downloads), then about 3 minutes to
-compile gsplat's CUDA kernels. Everything stays inside `capture\`:
-
-- the training venv (`.venv-train`) and its Python (`.python`)
-- gsplat (`third_party\gsplat`)
-- the compiled kernels (`.torch-extensions`)
-
-The script also applies the fixes gsplat and its COLMAP reader need on Windows with MSVC and CUDA 13. On laptops that
-switch the GPU off (Eco mode), `-WithoutGpu` installs everything and skips the GPU test.
+Training then installs into `capture\` (`.venv-train`, `.python`, `third_party\gsplat`, `.torch-extensions`):
 
 ```powershell
 .\capture\scripts\setup-train.ps1 -CheckOnly
@@ -272,10 +315,31 @@ switch the GPU off (Eco mode), `-WithoutGpu` installs everything and skips the G
 .\capture\scripts\setup-train.ps1
 ```
 
-Without it, Spectra still imports scans and measures on the mesh. The Process panel says when training isn't set up.
+On laptops that switch the GPU off (Eco mode), `-WithoutGpu` installs everything and skips the GPU test. A source
+checkout can't update itself. It tells you when there's a new release; update it with `git pull`, then `.\setup.ps1`.
 
-Try it without a scan: **Try the demo house** on the start screen builds a synthetic two-storey house with a mesh and
-a splat in about 25 seconds.
+### Building the installer
+
+```powershell
+.\packaging\build.ps1
+```
+
+The build script:
+
+1. builds the viewer
+2. freezes the app with PyInstaller: Python and the libraries, plus Node.js with the pipeline's two Node tools, and
+   uv for the training setup (about 360 MB unpacked)
+3. checks that the result runs
+4. packs `releases\Spectra-win-Setup.exe` and the update packages with Velopack
+
+It needs the .NET SDK for Velopack's `vpk` tool, which is pinned in `dotnet-tools.json`.
+
+```powershell
+.\packaging\release.ps1 -Notes docs\releases\0.5.0.md -Title "Spectra 0.5.0"
+```
+
+The release script publishes the GitHub release that installed copies update from. It also builds a small delta
+package from the previous release.
 
 ## Capturing
 
@@ -300,7 +364,7 @@ The full checklist is in the app under **Help → Capturing with an iPhone**.
 | While measuring | X / Y / Z lock an axis · Shift: nearest axis · Enter or double-click finishes · Backspace removes a point · Esc cancels |
 | Views | Num 7 top, Num 1 front, Num 3 right, Num 0 three-quarter · F frame all · Shift+F frame the selection |
 | Display | 1 splat, 2 mesh, 3 both, 4 x-ray · S section box · W walk mode · ' grid · Tab hides the panels |
-| Edit | Ctrl+Z / Ctrl+Shift+Z undo / redo · Del delete · Ctrl+K calibrate · Ctrl+E export CSV · Ctrl+, preferences |
+| Edit | Ctrl+Z / Ctrl+Shift+Z undo / redo · Del delete · Ctrl+K calibrate · Ctrl+E export CSV · Ctrl+, preferences · Ctrl+Q exit |
 
 Projects live in `Documents\Spectra`, one folder each. Measurements are saved to `measurements.json` in the project
 folder as you work. Deleting a project moves it to `Documents\Spectra\.trash`; nothing is erased outright.
@@ -341,6 +405,8 @@ flowchart LR
 - Every request needs a per-launch token, held in a SameSite cookie, and the server checks the Host header too. A web
   page from elsewhere can't reach the projects.
 - Files are written only to paths you chose in a save dialog.
+- The installed app is the same code frozen with PyInstaller. `Spectra.exe` is the window; `spectra-capture.exe`
+  runs each processing step. Velopack installs it and applies updates.
 
 Processing steps are the same `spectra-capture` commands you can run yourself:
 
@@ -366,6 +432,7 @@ spectra-capture web --scene "C:\Scans\living-room"
 | Application | Python, pywebview (Edge WebView2), a standard-library HTTP server |
 | Processing | numpy, scipy, trimesh, Pillow; gsplat for training; COLMAP for the video route; gltfpack and splat-transform |
 | Workspace | React 19, three.js, react-three-fiber, drei, Spark (splats), three-mesh-bvh, zustand |
+| Installer and updates | PyInstaller, Velopack (installer, delta updates from GitHub releases) |
 
 ## Repository layout
 
@@ -376,6 +443,7 @@ capture/         Python package spectra_capture: the app (app/) and the processi
   src/spectra_capture/       import (posed.py), mesh, frames, colmap, train, align, web
   scripts/                   setup.ps1, setup-train.ps1
 viewer/          the workspace UI (React + three.js), built into viewer/dist
+packaging/       the installed app: PyInstaller spec, build.ps1 (installer), release.ps1 (GitHub release)
 docs/            decisions, logo, banner and screenshots
 ```
 
@@ -383,7 +451,7 @@ docs/            decisions, logo, banner and screenshots
 
 | Suite | Tests | Covers |
 |---|---|---|
-| Capture and app (`capture/`, pytest) | 38 | posed import, matrix layouts, axis detection, registration and camera positions against ground truth, zip safety, the COLMAP model, the Windows build fixes for gsplat and pycolmap, the app server's access control, projects, jobs and measurements, plus the 0.3 pipeline tests |
+| Capture and app (`capture/`, pytest) | 49 | posed import, matrix layouts, axis detection, registration and camera positions against ground truth, zip safety, the COLMAP model, the Windows build fixes for gsplat and pycolmap, the app server's access control, projects, jobs and measurements, the updater (check, download, restart, install on close, automatic checks), the installed app's file layout, plus the 0.3 pipeline tests |
 | Workspace (`viewer/`, vitest) | 24 | units and parsing, plane fitting, plane intersections, areas, every measurement type, calibration, CSV export, snapping on a noisy scan, the section box, walk physics |
 
 ```powershell
@@ -403,6 +471,13 @@ npm --prefix viewer test
 - **Training on real photos.** Training works end to end on the reference laptop, from the app's Process panel as
   well as the command line. The splats so far come from simulated photos. Real phone photos will take longer and
   will show how much detail a full 30,000-step run brings out.
+- **Updating from GitHub.** The real installer and updater were tested end to end against a local release feed:
+  - install
+  - automatic check and delta download
+  - restart to update, and install on close (from the window and from File → Exit)
+  - reinstall and uninstall
+
+  The first update from GitHub itself will be the release after 0.5.0.
 - **Other systems.** Only Windows has been tried. The Python and web code is portable, but the setup scripts and the
   native window are Windows-first.
 
@@ -414,8 +489,9 @@ npm --prefix viewer test
 - [ ] First real iPhone scan end to end (import, train, measure, compare with a tape)
 - [ ] Measure directly on the splat where the mesh has holes (glass, mirrors)
 - [ ] Orthographic views and a printable floor plan export (PDF / DXF)
-- [ ] A self-contained installer (no Python or Node needed)
+- [x] Installer with automatic updates (no Python or Node needed)
+- [ ] A code-signed installer (no SmartScreen warning)
 
 ## License
 
-This is a private repository. No open-source license has been chosen, so all rights are reserved by default.
+No open-source license has been chosen, so all rights are reserved by default.

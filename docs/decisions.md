@@ -18,6 +18,16 @@ The main library and design choices, and what they were weighed against.
 | Labels | **One screen-space layer with decluttering** | Readable where measurements cluster (vs one floating HTML element per label) |
 | Look | **Image-editor / CAD workspace**: neutral greys, blue for selection, Segoe UI | What the tool is: a precise desktop application, not a website |
 
+## 0.5: installer and updates
+
+| Area | Choice | Why (alternatives considered) |
+|---|---|---|
+| Freezing | **PyInstaller**, one folder, two programs from one entry point | `Spectra.exe` (no console) and `spectra-capture.exe` (the steps) share one copy of Python and the libraries. It has mature hooks for numpy, scipy and pywebview, and starts faster than one-file mode (vs Nuitka: long compiles, little gain for an app that spends its time in numpy and the GPU) |
+| Installer and updates | **Velopack** | Per-user install with no administrator prompt; delta packages (a 1 MB update instead of 160 MB); applies an update after the app exits and can restart it; has a Python binding and a GitHub release source (vs Inno Setup: a full installer for every update and a custom updater; vs a home-made updater: more code to get right, no uninstall entry) |
+| Update source | **GitHub releases** of the public repository | No server to run; `vpk upload github` publishes the feed (`releases.win.json`) with the installer |
+| Node tools in the app | **Bundled node.exe** with a pruned `node_modules` (Windows x64 only, no source maps) | gltfpack and splat-transform keep working exactly as in a source checkout (vs porting SPZ writing and mesh simplification to Python) |
+| Training environment | **Outside the install folder** (`%LOCALAPPDATA%\SpectraTraining`) | Updates replace the install folder and a reinstall wipes it; PyTorch, gsplat and the compiled kernels take several GB and minutes to rebuild |
+
 ## Kept from earlier versions
 
 | Area | Choice | Why |

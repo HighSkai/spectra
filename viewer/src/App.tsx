@@ -27,6 +27,7 @@ function useShortcuts() {
 
       if (ctrl) {
         if (k === "n") return handled(), cmd.newProject();
+        if (k === "q") return handled(), cmd.exit();
         if (k === "o") return handled(), cmd.home();
         if (k === "w" && inProject) return handled(), cmd.home();
         if (k === "z" && e.shiftKey) return handled(), cmd.redo();

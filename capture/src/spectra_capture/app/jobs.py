@@ -1,7 +1,8 @@
 """Processing jobs: pipeline steps run one at a time in a worker thread, each as its own process.
 
-A step is `python -m spectra_capture <step> --scene <project> ...`, the same command a user could
-type, so the app and the command line can't drift apart. Output is kept (last 5000 lines) for the
+A step is `spectra-capture <step> --scene <project> ...` (`python -m spectra_capture` from source,
+spectra-capture.exe next to Spectra.exe when installed), the same command a user could type, so the
+app and the command line can't drift apart. Output is kept (last 5000 lines) for the
 Process panel, and progress is read from the trainer's progress bar and COLMAP/gsplat counters.
 """
 
@@ -13,12 +14,12 @@ import queue
 import re
 import signal
 import subprocess
-import sys
 import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
 
+from ..runtime import step_command
 from .projects import PIPELINES, Project
 
 _PCT = re.compile(r"(\d{1,3})%\|")
@@ -84,8 +85,8 @@ def kill_tree(proc: subprocess.Popen) -> None:
 
 
 class JobRunner:
-    def __init__(self, python: str | None = None) -> None:
-        self.python = python or sys.executable
+    def __init__(self, env=None) -> None:
+        self.env = env            # optional callable -> dict of extra environment for each step
         self.jobs: dict[int, Job] = {}
         self.queue: queue.Queue[Job] = queue.Queue()
         self.lock = threading.Lock()
@@ -162,10 +163,10 @@ class JobRunner:
             job.proc = None
 
     def _run_step(self, job: Job, step: str) -> int:
-        args = [self.python, "-u", "-m", "spectra_capture", step, "--scene", str(job.project.root),
-                *job.project.step_args(step)]
-        job.add_line(f"$ spectra-capture {step} " + " ".join(args[7:]))
-        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONUTF8="1", NO_COLOR="1")
+        rest = ["--scene", str(job.project.root), *job.project.step_args(step)]
+        args = step_command(step, rest)
+        job.add_line(f"$ spectra-capture {step} " + " ".join(rest[2:]))
+        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONUTF8="1", NO_COLOR="1", **(self.env() if self.env else {}))
         kw: dict = {}
         if os.name == "nt":
             kw["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP

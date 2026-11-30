@@ -7,6 +7,7 @@ from pathlib import Path
 DIALOGS = {
     # kind: (dialog type name, allow multiple, file types)
     "capture-folder": ("FOLDER", False, ()),
+    "training-folder": ("FOLDER", False, ()),
     "capture-zip": ("OPEN", False, ("Zip archives (*.zip)",)),
     "mesh": ("OPEN", False, ("Meshes (*.obj;*.glb;*.gltf;*.ply)", "All files (*.*)")),
     "videos": ("OPEN", True, ("Videos (*.mp4;*.mov;*.m4v)", "All files (*.*)")),
@@ -43,6 +44,7 @@ def run_window(state, url: str, *, debug: bool = False, storage: Path | None = N
     win = webview.create_window("Spectra", url, width=1600, height=960, min_size=(1100, 700),
                                 background_color="#1e1e1e", text_select=False)
     state.dialogs = Dialogs(win)
+    state.quit = win.destroy
 
     def on_closing():
         busy = any(j.state == "running" for j in state.jobs.jobs.values())

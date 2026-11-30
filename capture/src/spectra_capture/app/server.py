@@ -2,7 +2,7 @@
 
 Routes
   /                      the viewer (viewer/dist); /?t=<token> pairs this window and sets a cookie
-  /api/...               JSON API: projects, processing jobs, measurements, preferences
+  /api/...               JSON API: projects, processing jobs, measurements, preferences, updates
   /p/<project>/<file>    a project's scene files (web/*, world/mesh_world.glb, thumbnail.jpg only)
 
 Only this machine can connect, and a page from any other site can't use the API either: every
@@ -26,7 +26,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .. import __version__
-from ..tools import REPO_DIR, which
+from .. import runtime
+from ..tools import which
 from .jobs import JobRunner
 from .projects import (MAX_MEASUREMENTS_BYTES, Library, Project, _read_json, training_status,
                        validate_measurements, write_json_atomic)
@@ -46,13 +47,37 @@ class AppState:
         self.library = library
         self.viewer_dist = viewer_dist
         self.prefs_file = prefs_file
-        self.jobs = JobRunner()
+        self.jobs = JobRunner(env=self.job_env)
         self.token = secrets.token_urlsafe(24)
         self.dev = dev           # no token check (vite dev server proxies to us)
         self.window = window     # a native window is attached (file dialogs available)
         self.host_names: set[str] = set()
         self.dialogs = None      # set by the window: object with ask(kind, name) -> [paths]
         self.save_paths: set[str] = set()  # paths the user chose in a save dialog (the only ones /api/write writes)
+        self.updater = None      # app.updates.Updater
+        self.quit = None         # callable that closes Spectra (set by the window / main loop)
+        self.argv: list[str] = []  # Spectra's own arguments, kept when it restarts after an update
+        self._env_training_home = os.environ.get("SPECTRA_TRAINING_HOME")
+        self.apply_prefs(_read_json(prefs_file))
+
+    def prefs(self) -> dict:
+        return _read_json(self.prefs_file)
+
+    def busy(self) -> bool:
+        return any(j.state in ("queued", "running") for j in self.jobs.jobs.values())
+
+    def apply_prefs(self, prefs: dict) -> None:
+        """Preferences the server acts on: the training folder (for training status and the steps)."""
+        home = prefs.get("trainingHome") if isinstance(prefs, dict) else None
+        if isinstance(home, str) and home.strip():
+            os.environ["SPECTRA_TRAINING_HOME"] = home.strip()
+        elif self._env_training_home:
+            os.environ["SPECTRA_TRAINING_HOME"] = self._env_training_home
+        else:
+            os.environ.pop("SPECTRA_TRAINING_HOME", None)
+
+    def job_env(self) -> dict:
+        return {"SPECTRA_TRAINING_HOME": str(runtime.training_home())}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -217,8 +242,10 @@ class Handler(BaseHTTPRequestHandler):
         if head == "info" and method == "GET":
             ready, reason = training_status()
             return self._json({
-                "version": __version__, "projectsRoot": str(st.library.root), "window": st.window,
-                "training": {"ready": ready, "reason": reason},
+                "version": st.updater.current if st.updater else __version__, "projectsRoot": str(st.library.root),
+                "window": st.window, "installed": bool(st.updater and st.updater.installed),
+                "training": {"ready": ready, "reason": reason, "home": str(runtime.training_home()),
+                             "defaultHome": str(runtime.default_training_home()), "canSetUp": os.name == "nt"},
                 "tools": {"ffmpeg": bool(which("ffmpeg", env="SPECTRA_FFMPEG")),
                           "colmap": bool(which("colmap", "colmap.exe", "COLMAP.bat", env="SPECTRA_COLMAP"))},
             })
@@ -232,7 +259,36 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("preferences must be a small JSON object")
                 st.prefs_file.parent.mkdir(parents=True, exist_ok=True)
                 write_json_atomic(st.prefs_file, body)
+                st.apply_prefs(body)
                 return self._json({"ok": True})
+
+        if head == "updates":
+            up = st.updater
+            if up is None:
+                return self._error(501, "updates aren't available here")
+            sub = parts[1] if len(parts) > 1 else ""
+            if sub == "" and method == "GET":
+                return self._json(up.status())
+            if sub == "check" and method == "POST":
+                return self._json(up.check())
+            if sub == "download" and method == "POST":
+                return self._json(up.download())
+            if sub == "restart" and method == "POST":
+                if st.quit is None:
+                    raise RuntimeError("restart Spectra yourself to install the update")
+                up.restart_to_update(st.argv)
+                threading.Timer(0.3, st.quit).start()  # after this response is sent
+                return self._json(up.status())
+
+        if head == "quit" and method == "POST":  # File > Exit
+            if st.quit is None:
+                raise RuntimeError("close the window to quit")
+            threading.Timer(0.2, st.quit).start()  # after this response is sent
+            return self._json({"ok": True})
+
+        if head == "training" and parts[1:] == ["setup"] and method == "POST":
+            launch_training_setup(runtime.training_home())
+            return self._json({"ok": True, "home": str(runtime.training_home())})
 
         if head == "dialog" and method == "POST":
             if st.dialogs is None:
@@ -342,12 +398,21 @@ class Handler(BaseHTTPRequestHandler):
         return self.state.jobs.submit(project, steps)
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            return  # the window or a browser dropped a connection: nothing worth a traceback
+        super().handle_error(request, client_address)
+
+
 def make_server(state: AppState, port: int = 0) -> ThreadingHTTPServer:
     handler = type("SpectraHandler", (Handler,), {"state": state})
     try:
-        httpd = ThreadingHTTPServer(("127.0.0.1", port), handler)
+        httpd = Server(("127.0.0.1", port), handler)
     except OSError:
-        httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)  # preferred port busy
+        httpd = Server(("127.0.0.1", 0), handler)  # preferred port busy
     httpd.daemon_threads = True
     real = httpd.server_address[1]
     state.host_names = {f"127.0.0.1:{real}", f"localhost:{real}"}
@@ -361,5 +426,26 @@ def serve_in_thread(httpd: ThreadingHTTPServer) -> threading.Thread:
 
 
 def default_viewer_dist() -> Path:
-    env = os.environ.get("SPECTRA_VIEWER_DIST")
-    return Path(env) if env else REPO_DIR / "viewer" / "dist"
+    return runtime.viewer_dist()
+
+
+def training_setup_command(home: Path) -> list[str]:
+    """setup-train.ps1 for this copy of Spectra, installing into the training folder `home`."""
+    script = runtime.scripts_dir() / "setup-train.ps1"
+    cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-File", str(script),
+           "-Root", str(home)]
+    uv = runtime.uv_exe()
+    if uv:
+        cmd += ["-Uv", str(uv)]
+    if runtime.FROZEN:
+        cmd += ["-AppCli", str(runtime.APP_DIR / runtime.CLI_EXE)]
+    return cmd
+
+
+def launch_training_setup(home: Path) -> None:
+    """Open a console window running the GPU training setup (it takes a while and asks nothing)."""
+    if os.name != "nt":
+        raise RuntimeError("the training setup script is for Windows; see capture/README.md")
+    home.mkdir(parents=True, exist_ok=True)
+    subprocess.Popen(training_setup_command(home), cwd=home,
+                     creationflags=subprocess.CREATE_NEW_CONSOLE)  # type: ignore[attr-defined]

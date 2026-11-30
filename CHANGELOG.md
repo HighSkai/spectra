@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.5.0 (2026-11-30)
+
+Spectra now installs with one installer and keeps itself up to date.
+
+### Installer
+
+- `Spectra-win-Setup.exe` installs Spectra for your Windows user in a few seconds.
+  - No administrator prompt, and no Python, Node.js or command line.
+  - Start menu and desktop shortcuts, and an entry in Apps & features. A portable zip is published too.
+- Built with PyInstaller and packed with Velopack (`packaging\build.ps1`). It bundles:
+  - Python and the libraries
+  - the viewer
+  - Node.js with gltfpack and splat-transform
+  - uv for the training setup
+- `Spectra.exe` is the window; `spectra-capture.exe` runs each processing step.
+
+### Updates
+
+- Spectra checks GitHub for a new release 15 seconds after it starts, then every 6 hours, and downloads it in the
+  background. Delta packages mean only the changed files are downloaded where possible.
+- A **Restart to update** button appears in the menu bar. An update that is downloaded but not yet installed goes in
+  when Spectra closes.
+- **Help → Check for Updates** shows the installed version, the new version's size and release notes, and
+  Download / Restart and Update buttons. **Preferences → Updates** turns the automatic checks off.
+- Spectra won't restart to update while processing runs. A source checkout only reports new releases.
+
+### Training setup
+
+- **Process → Set Up GPU Training** runs `setup-train.ps1` in a console window, also from the installed app (with
+  its bundled uv and `spectra-capture patch-gsplat`).
+- The installed app trains in `%LOCALAPPDATA%\SpectraTraining`. That's outside the install folder, which updates
+  replace and a reinstall wipes. Uninstalling removes this default folder.
+- **Preferences → GPU training** can point Spectra at another training folder, such as a source checkout's
+  `capture` folder.
+- `setup-train.ps1` takes `-Root`, `-Uv` and `-AppCli`.
+
+### App
+
+- **File → Exit** (Ctrl+Q).
+- `spectra --no-open` prints the session link, as a Jupyter server does.
+- Dropped connections no longer write tracebacks to the log.
+
+### Tests
+
+73 passing: 49 capture and app (11 new, for the updater, the installed app's layout and the new routes), 24
+workspace. The real installer was also tested end to end against a local update feed:
+
+- install
+- automatic check and a 1.1 MB delta update
+- restart to update
+- install on close, from the window and from File → Exit
+- reinstall and uninstall
+
 ## 0.4.1 (2026-11-30)
 
 Splat training now installs and runs on Windows 11 with CUDA 13, verified end to end on an RTX 5060 laptop: from the

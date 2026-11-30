@@ -3,4 +3,4 @@
 Everything here shares one world frame: Y-up, right-handed, metres, ground floor at y = 0.
 """
 
-__version__ = "0.4.1"
+__version__ = "0.5.0"

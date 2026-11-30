@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "spectra-capture"
-version = "0.4.1"
+version = "0.5.0"
 description = "Spectra: scan a room with an iPhone, view it as a Gaussian splat and measure it on the LiDAR mesh (local app + processing pipeline)"
 requires-python = ">=3.11"
 dependencies = [
@@ -13,10 +13,12 @@ dependencies = [
   "trimesh>=4.4",
   "pillow>=10.0",
   "pywebview>=6.0",
+  "velopack==1.2.161",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+build = ["pyinstaller==6.22.3"]
 
 [project.scripts]
 spectra = "spectra_capture.app:main"

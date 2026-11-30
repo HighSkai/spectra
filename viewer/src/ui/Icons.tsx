@@ -89,6 +89,7 @@ export const Icon = {
   ),
   undo: (p: P) => <Svg {...p}><path d="M7 4L3 8l4 4" /><path d="M3 8h9a5 5 0 010 10H8" /></Svg>,
   redo: (p: P) => <Svg {...p}><path d="M13 4l4 4-4 4" /><path d="M17 8H8a5 5 0 000 10h4" /></Svg>,
+  download: (p: P) => <Svg {...p}><path d="M10 3v10M6 9l4 4 4-4M3.5 12.5V16a1 1 0 001 1h11a1 1 0 001-1v-3.5" /></Svg>,
   export: (p: P) => <Svg {...p}><path d="M10 3v10M6 7l4-4 4 4M3.5 12.5V16a1 1 0 001 1h11a1 1 0 001-1v-3.5" /></Svg>,
   calibrate: (p: P) => (
     <Svg {...p}><path d="M3 15.5L15.5 3 17 4.5 4.5 17z" /><path d="M6.2 12.3l1.4 1.4M8.4 10.1l1 1M10.6 7.9l1.4 1.4M12.8 5.7l1 1" /></Svg>

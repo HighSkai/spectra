@@ -1,6 +1,6 @@
 /** App-level state: which screen, the open project, processing jobs, preferences. */
 import { create } from "zustand";
-import { api, type AppInfo, type JobInfo, type ProjectDetail, type ProjectSummary } from "../api";
+import { api, type AppInfo, type JobInfo, type ProjectDetail, type ProjectSummary, type UpdateStatus } from "../api";
 import type { Units } from "../types";
 
 export interface Prefs {
@@ -12,6 +12,10 @@ export interface Prefs {
   panelWidth: number;
   orbitAtCursor: boolean;
   invertWheel: boolean;
+  /** Check for, and download, updates in the background (installed app). */
+  updates: { auto: boolean };
+  /** Training environment folder; null = the default for this copy of Spectra. */
+  trainingHome: string | null;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -23,9 +27,11 @@ export const DEFAULT_PREFS: Prefs = {
   panelWidth: 300,
   orbitAtCursor: true,
   invertWheel: false,
+  updates: { auto: true },
+  trainingHome: null,
 };
 
-export type Dialog = null | "new" | "calibrate" | "prefs" | "about" | "shortcuts" | "rename" | "guide";
+export type Dialog = null | "new" | "calibrate" | "prefs" | "about" | "shortcuts" | "rename" | "guide" | "updates";
 
 interface Toast {
   id: number;
@@ -35,6 +41,7 @@ interface Toast {
 
 interface AppState {
   info: AppInfo | null;
+  update: UpdateStatus | null;
   prefs: Prefs;
   projects: ProjectSummary[];
   projectId: string | null;
@@ -56,14 +63,21 @@ interface AppState {
   dismissToast: (id: number) => void;
   process: (steps?: string[]) => Promise<void>;
   cancelJob: () => Promise<void>;
+  refreshInfo: () => Promise<void>;
+  checkUpdates: () => Promise<void>;
+  downloadUpdate: () => Promise<void>;
+  restartToUpdate: () => Promise<void>;
+  setupTraining: () => Promise<void>;
 }
 
 let toastId = 0;
 let prefsTimer: ReturnType<typeof setTimeout> | undefined;
 let poller: ReturnType<typeof setInterval> | undefined;
+let updateTimer: ReturnType<typeof setTimeout> | undefined;
 
 export const useApp = create<AppState>()((set, get) => ({
   info: null,
+  update: null,
   prefs: DEFAULT_PREFS,
   projects: [],
   projectId: null,
@@ -79,6 +93,7 @@ export const useApp = create<AppState>()((set, get) => ({
       const [info, prefs, projects] = await Promise.all([api.info(), api.prefs(), api.projects()]);
       const merged = { ...DEFAULT_PREFS, ...(prefs as Partial<Prefs>) };
       merged.panels = { ...DEFAULT_PREFS.panels, ...((prefs as Partial<Prefs>).panels ?? {}) };
+      merged.updates = { ...DEFAULT_PREFS.updates, ...((prefs as Partial<Prefs>).updates ?? {}) };
       set({ info, prefs: merged, projects, error: null });
       const last = new URLSearchParams(location.search).get("project");
       if (last && projects.some((p) => p.id === last)) await get().openProject(last);
@@ -86,6 +101,7 @@ export const useApp = create<AppState>()((set, get) => ({
       set({ error: (e as Error).message });
     }
     if (!poller) poller = setInterval(() => void pollJob(), 700);
+    if (!updateTimer) void pollUpdate();
   },
 
   refreshProjects: async () => set({ projects: await api.projects() }),
@@ -142,7 +158,71 @@ export const useApp = create<AppState>()((set, get) => ({
     const job = get().job;
     if (job) await api.cancel(job.id).catch(() => undefined);
   },
+
+  refreshInfo: async () => {
+    const info = await api.info().catch(() => null);
+    if (info) set({ info });
+  },
+
+  checkUpdates: async () => {
+    try {
+      set({ update: await api.checkUpdates() });
+      schedulePoll(400);
+    } catch (e) {
+      get().toast((e as Error).message, "error");
+    }
+  },
+
+  downloadUpdate: async () => {
+    try {
+      set({ update: await api.downloadUpdate() });
+      schedulePoll(400);
+    } catch (e) {
+      get().toast((e as Error).message, "error");
+    }
+  },
+
+  restartToUpdate: async () => {
+    try {
+      set({ update: await api.restartToUpdate() });
+      get().toast("Installing the update. Spectra reopens in a moment.", "ok");
+    } catch (e) {
+      get().toast((e as Error).message, "error");
+    }
+  },
+
+  setupTraining: async () => {
+    try {
+      const { home } = await api.setupTraining();
+      get().toast(`The training setup is running in its own window (installing into ${home}). It downloads about 3 GB.`, "info");
+    } catch (e) {
+      get().toast((e as Error).message, "error");
+    }
+  },
 }));
+
+function schedulePoll(ms: number) {
+  clearTimeout(updateTimer);
+  updateTimer = setTimeout(() => void pollUpdate(), ms);
+}
+
+/** Follow the updater: quickly while it checks or downloads, every half minute otherwise. */
+async function pollUpdate() {
+  const prev = useApp.getState().update;
+  let next: UpdateStatus | null = prev;
+  try {
+    next = await api.updates();
+    useApp.setState({ update: next });
+  } catch {
+    /* no updater (an old server) or the app is closing */
+  }
+  if (prev && next && prev.state !== "ready" && next.state === "ready" && next.latest) {
+    useApp.getState().toast(`Spectra ${next.latest.version} is ready: restart to update (or it installs when you close Spectra).`, "ok");
+  }
+  if (useApp.getState().info && !useApp.getState().info!.training.ready) void useApp.getState().refreshInfo();
+  const live = next?.state === "checking" || next?.state === "downloading";
+  schedulePoll(live ? 700 : 30_000);
+}
 
 /** Follow the open project's job: progress, new log lines, and a refresh when it ends. */
 async function pollJob() {

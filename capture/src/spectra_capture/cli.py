@@ -213,6 +213,16 @@ def cmd_status(args, paths: ScenePaths) -> None:
         print(f"  [{'x' if done else ' '}] {name:<7} {detail}")
 
 
+def cmd_patch_gsplat(args, _paths) -> None:
+    from .train import patch_gsplat
+
+    gsplat = Path(args.gsplat_dir)
+    if not (gsplat / "gsplat").is_dir():
+        raise FileNotFoundError(f"not a gsplat checkout: {gsplat}")
+    n = patch_gsplat(gsplat)
+    log.ok(f"gsplat Windows fixes: {n} edit(s) made" if n else "gsplat Windows fixes already applied")
+
+
 # --------------------------------------------------------------------------- parser
 
 
@@ -324,6 +334,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = scene_cmd("status", "show which pipeline stages are done")
     sp.set_defaults(func=cmd_status)
+
+    sp = sub.add_parser("patch-gsplat", help="apply Spectra's Windows build fixes to a gsplat checkout "
+                                             "(used by setup-train.ps1)")
+    sp.add_argument("gsplat_dir")
+    sp.set_defaults(func=cmd_patch_gsplat)
     return p
 
 
@@ -331,7 +346,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if getattr(args, "extra", None) and args.extra[:1] == ["--"]:
         args.extra = args.extra[1:]
-    paths = resolve_scene(args.scene)
+    paths = resolve_scene(args.scene) if hasattr(args, "scene") else None
     try:
         args.func(args, paths)
     except (ToolError, FileNotFoundError, ValueError) as exc:

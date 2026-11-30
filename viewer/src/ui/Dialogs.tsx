@@ -1,6 +1,6 @@
-/** Modal dialogs: new project, calibration, preferences, shortcuts, capture guide, about. */
+/** Modal dialogs: new project, calibration, preferences, updates, shortcuts, capture guide, about. */
 import { useEffect, useState } from "react";
-import { api, type DialogKind } from "../api";
+import { api, type DialogKind, type UpdateStatus } from "../api";
 import { TOOLS } from "../commands";
 import { compute, contextFor } from "../lib/measure";
 import { formatLength, parseLength, UNIT_OPTIONS } from "../lib/units";
@@ -200,7 +200,120 @@ export function PrefsDialog() {
         <label className="check"><input type="checkbox" checked={prefs.orbitAtCursor} onChange={() => set({ orbitAtCursor: !prefs.orbitAtCursor })} /> Orbit around the point under the cursor</label>
         <label className="check"><input type="checkbox" checked={prefs.invertWheel} onChange={() => set({ invertWheel: !prefs.invertWheel })} /> Invert mouse wheel zoom</label>
         <div className="prop-row"><span className="prop-k">Projects folder</span><span className="prop-v mono small">{info?.projectsRoot}</span></div>
+
+        <div className="prefs-section">Updates</div>
+        <label className="check"><input type="checkbox" checked={prefs.updates.auto} onChange={() => set({ updates: { auto: !prefs.updates.auto } })} /> Check for and download updates automatically</label>
+        <p className="dim small">{info?.installed
+          ? "A downloaded update installs when you restart Spectra from the update notice, or when you close it."
+          : "This copy runs from source, so it can only tell you about a new version; update it with git pull."}</p>
+        <div><button className="btn" onClick={() => { useApp.getState().setDialog("updates"); void useApp.getState().checkUpdates(); }}>Check for Updates…</button></div>
+
+        <div className="prefs-section">GPU training</div>
+        <TrainingFolder />
       </div>
+    </Modal>
+  );
+}
+
+function TrainingFolder() {
+  const prefs = useApp((s) => s.prefs);
+  const info = useApp((s) => s.info);
+  const set = useApp.getState().setPrefs;
+  if (!info) return null;
+  const refresh = () => setTimeout(() => void useApp.getState().refreshInfo(), 700); // after the preferences are saved
+  const change = async () => {
+    const { paths } = await api.dialog("training-folder");
+    if (paths.length) {
+      set({ trainingHome: paths[0] });
+      refresh();
+    }
+  };
+  return (
+    <>
+      <div className="prop-row"><span className="prop-k">Training folder</span><span className="prop-v mono small">{info.training.home}</span></div>
+      <div className="field-row">
+        {info.window && <button className="btn" onClick={() => void change()}>Change…</button>}
+        {prefs.trainingHome && <button className="btn" onClick={() => { set({ trainingHome: null }); refresh(); }}>Use Default</button>}
+        {info.training.canSetUp && <button className="btn" onClick={() => void useApp.getState().setupTraining()}>{info.training.ready ? "Run Setup Again…" : "Set Up GPU Training…"}</button>}
+      </div>
+      <p className="dim small">{info.training.ready ? "Ready: PyTorch and gsplat are installed here." : `${info.training.reason}.`} This folder
+        holds PyTorch, gsplat and their compiled GPU code (several GB); updates leave it alone. To reuse a source checkout's setup, choose its capture folder.</p>
+    </>
+  );
+}
+
+function mb(bytes: number) {
+  return bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} kB`;
+}
+
+/** Release notes are markdown from our own releases: shown as text, with headings and bullets kept. */
+function Notes({ text }: { text: string }) {
+  const lines = text.split(/\r?\n/).map((l) => l.trimEnd()).filter((l, i, a) => l || (i > 0 && a[i - 1]));
+  const strip = (l: string) => l.replace(/\*\*(.+?)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
+  return (
+    <div className="update-notes">
+      {lines.map((l, i) => {
+        if (/^#{1,6}\s/.test(l)) return <h4 key={i}>{strip(l.replace(/^#+\s*/, ""))}</h4>;
+        if (/^\s*[-*]\s/.test(l)) return <div key={i} className="note-li" style={{ paddingLeft: 12 + Math.floor(l.search(/\S/) / 2) * 12 }}>{strip(l.replace(/^\s*[-*]\s/, ""))}</div>;
+        if (l.startsWith("<") || l.startsWith("|")) return null; // images and tables
+        return l ? <p key={i}>{strip(l)}</p> : <div key={i} className="note-gap" />;
+      })}
+    </div>
+  );
+}
+
+function UpdateState({ u }: { u: UpdateStatus }) {
+  const v = u.latest?.version;
+  switch (u.state) {
+    case "checking":
+      return <div className="update-state"><span className="spin" /> Checking for updates…</div>;
+    case "up-to-date":
+      return <div className="update-state ok"><Icon.check size={14} /> Spectra is up to date.</div>;
+    case "available":
+      return <div className="update-state"><Icon.download size={14} /> Spectra {v} is available{u.installed && u.latest?.size ? ` (${mb(u.latest.size)} download${u.latest.delta ? ", changes only" : ""})` : ""}.</div>;
+    case "downloading":
+      return (
+        <div className="update-state col">
+          <span>Downloading Spectra {v}… {Math.round(u.progress * 100)}%</span>
+          <div className="progress wide"><i style={{ width: `${Math.round(u.progress * 100)}%` }} /></div>
+        </div>
+      );
+    case "ready":
+      return <div className="update-state ok"><Icon.check size={14} /> Spectra {v} is downloaded and ready to install.</div>;
+    case "error":
+      return <div className="prop-warn"><Icon.warn size={14} /> {u.error}</div>;
+    default:
+      return <div className="update-state dim">Not checked yet.</div>;
+  }
+}
+
+export function UpdatesDialog() {
+  const u = useApp((s) => s.update);
+  const job = useApp((s) => s.job);
+  const prefs = useApp((s) => s.prefs);
+  const info = useApp((s) => s.info);
+  const app = useApp.getState();
+  const busy = job?.state === "running" || job?.state === "queued";
+  const when = u?.checkedAt ? new Date(u.checkedAt * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : null;
+  const action = !u ? null
+    : u.state === "available" && u.installed ? <button className="btn primary" onClick={() => void app.downloadUpdate()}>Download</button>
+    : u.state === "ready" ? <button className="btn primary" disabled={busy} title={busy ? "Processing is running: let it finish or cancel it first" : undefined}
+                                    onClick={() => void app.restartToUpdate()}>Restart and Update</button>
+    : null;
+  return (
+    <Modal title="Software Updates" width={520} footer={<>
+      <button className="btn" disabled={!u || u.state === "checking" || u.state === "downloading" || u.state === "ready"} onClick={() => void app.checkUpdates()}>Check Again</button>
+      <span className="fill" />
+      <button className="btn" onClick={() => app.setDialog(null)}>{action ? "Later" : "Close"}</button>
+      {action}
+    </>}>
+      <div className="prop-row"><span className="prop-k">Installed version</span><span className="prop-v mono">{u?.current ?? info?.version}</span></div>
+      {when && <div className="prop-row"><span className="prop-k">Last checked</span><span className="prop-v">{when}</span></div>}
+      {u ? <UpdateState u={u} /> : <div className="update-state"><span className="spin" /> Loading…</div>}
+      {u?.state === "ready" && busy && <div className="prop-hint">Processing is running. Restart after it finishes, or close Spectra later: the update installs then.</div>}
+      {u?.state === "available" && !u.installed && <div className="prop-hint">{u.howTo}</div>}
+      {u?.latest?.notes && (u.state === "available" || u.state === "downloading" || u.state === "ready") && <Notes text={u.latest.notes} />}
+      <label className="check"><input type="checkbox" checked={prefs.updates.auto} onChange={() => app.setPrefs({ updates: { auto: !prefs.updates.auto } })} /> Check for and download updates automatically</label>
     </Modal>
   );
 }
@@ -212,7 +325,7 @@ const SHORTCUTS: [string, string][] = [
   ["X, Y, Z", "Lock the next point to an axis (again to release)"], ["Shift (held)", "Lock to the nearest axis"],
   ["Enter / double-click", "Finish a path or area"], ["Backspace", "Remove the last point"], ["Esc", "Cancel / back to Navigate"],
   ["Del", "Delete the selected measurement"], ["Ctrl+Z / Ctrl+Shift+Z", "Undo / redo"], ["Ctrl+E", "Export measurements (CSV)"],
-  ["Ctrl+K", "Calibrate scale"], ["Ctrl+N / Ctrl+O / Ctrl+W", "New / open / close project"], ["Tab", "Hide or show the panels"],
+  ["Ctrl+K", "Calibrate scale"], ["Ctrl+N / Ctrl+O / Ctrl+W", "New / open / close project"], ["Ctrl+Q", "Exit Spectra"], ["Tab", "Hide or show the panels"],
   ["Left-drag / right-drag / wheel", "Orbit / pan / zoom"],
 ];
 
@@ -263,6 +376,7 @@ export function AboutDialog() {
         <Logo size={48} />
         <div>
           <div className="home-title">Spectra {info?.version}</div>
+          <p className="dim small">{info?.installed ? "Installed copy: updates itself" : "Running from source"}</p>
           <p className="dim">Scan a space with an iPhone, view it as a Gaussian splat and measure it on the LiDAR mesh. Everything runs on this computer; nothing is uploaded.</p>
           <p className="dim small">Built on three.js, Spark, three-mesh-bvh, gsplat, COLMAP, trimesh and pywebview.</p>
         </div>
@@ -285,5 +399,6 @@ export function Dialogs() {
   if (d === "shortcuts") return <ShortcutsDialog />;
   if (d === "guide") return <GuideDialog />;
   if (d === "about") return <AboutDialog />;
+  if (d === "updates") return <UpdatesDialog />;
   return null;
 }

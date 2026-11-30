@@ -86,6 +86,13 @@ input[type="range"] { accent-color: var(--accent); height: 14px; }
 .menu-item:hover:not(:disabled) .menu-key { color: #dbe9ff; }
 .menu-sep { height: 1px; background: #3e3e3e; margin: 4px 0; }
 .menubar-title { margin-left: auto; display: flex; align-items: center; gap: 12px; color: var(--text-2); }
+.update-badge {
+  height: 20px; padding: 0 9px; border-radius: 10px; font-size: var(--fs-s);
+  background: var(--c-4); color: var(--text); border: 1px solid var(--c-5);
+}
+.update-badge:hover { background: #464646; }
+.update-badge.ready { background: var(--accent); border-color: var(--accent); color: var(--text-on-accent); }
+.update-badge.ready:hover { background: var(--accent-hover); }
 .menubar-save { color: var(--text-3); font-size: var(--fs-s); min-width: 56px; text-align: right; }
 
 /* ------------------------------------------------------------------ workspace grid */
@@ -326,6 +333,18 @@ input[type="range"] { accent-color: var(--accent); height: 14px; }
 .kind-title em { font-style: normal; font-weight: 400; color: var(--measure); font-size: var(--fs-s); margin-left: 4px; }
 .kind-desc { font-size: var(--fs-s); line-height: 1.4; }
 .prefs { display: grid; gap: 10px; }
+.prefs-section { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--c-4); color: #fff; font-weight: 600; }
+.update-state { display: flex; align-items: center; gap: 8px; margin: 10px 0 8px; color: var(--text); }
+.update-state.ok svg { color: var(--ok); }
+.update-state.col { flex-direction: column; align-items: flex-start; }
+.update-notes { max-height: 220px; overflow: auto; background: var(--c-1); border: 1px solid var(--c-4); border-radius: var(--r);
+  padding: 8px 10px; margin: 6px 0 12px; font-size: var(--fs-s); line-height: 1.5; color: var(--text-2); }
+.update-notes h4 { margin: 6px 0 2px; font-size: 12px; color: #fff; }
+.update-notes h4:first-child { margin-top: 0; }
+.update-notes p { margin: 2px 0; }
+.update-notes .note-li { position: relative; }
+.update-notes .note-li::before { content: "•"; position: absolute; margin-left: -10px; color: var(--text-3); }
+.update-notes .note-gap { height: 4px; }
 .shortcuts { display: grid; gap: 2px; }
 .shortcuts .prop-row { grid-template-columns: 190px 1fr; }
 .guide h3 { font-size: var(--fs-l); margin: 10px 0 2px; color: #fff; }

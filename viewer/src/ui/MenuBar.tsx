@@ -30,6 +30,7 @@ function useMenus(): { title: string; items: Item[] }[] {
   const section = useView((s) => s.section.enabled);
   const nav = useView((s) => s.nav);
   const hasScene = useView((s) => !!s.manifest);
+  const canSetUpTraining = useApp((s) => !!s.info?.training.canSetUp);
   const open = !!project;
   const busy = job?.state === "running" || job?.state === "queued";
   const S = { separator: true };
@@ -46,6 +47,8 @@ function useMenus(): { title: string; items: Item[] }[] {
         { label: "Save View as PNG…", shortcut: "Ctrl+Shift+S", action: () => void cmd.screenshot(), disabled: !hasScene },
         S,
         { label: "Show Project Folder", action: cmd.reveal, disabled: !open },
+        S,
+        { label: "Exit", shortcut: "Ctrl+Q", action: cmd.exit },
       ],
     },
     {
@@ -106,6 +109,8 @@ function useMenus(): { title: string; items: Item[] }[] {
         { label: "Rebuild Scene", action: () => cmd.process(["web"]), disabled: !open || busy },
         S,
         { label: "Cancel Processing", action: cmd.cancel, disabled: !busy },
+        S,
+        { label: "Set Up GPU Training…", action: () => void useApp.getState().setupTraining(), disabled: !canSetUpTraining },
       ],
     },
     {
@@ -123,10 +128,29 @@ function useMenus(): { title: string; items: Item[] }[] {
         { label: "Capturing with an iPhone", action: () => useApp.getState().setDialog("guide") },
         { label: "Keyboard Shortcuts", shortcut: "Ctrl+/", action: () => useApp.getState().setDialog("shortcuts") },
         S,
+        { label: "Check for Updates…", action: cmd.checkUpdates },
         { label: "About Spectra", action: () => useApp.getState().setDialog("about") },
       ],
     },
   ];
+}
+
+/** Right end of the menu bar: a downloaded update (restart to install), or one downloading. */
+function UpdateBadge({ update }: { update: ReturnType<typeof useApp.getState>["update"] }) {
+  if (!update?.latest) return null;
+  const v = update.latest.version;
+  if (update.state === "ready") {
+    return <button className="update-badge ready" title={`Spectra ${v} is downloaded. Restart to install it, or it installs when you close Spectra.`}
+                   onClick={() => useApp.getState().setDialog("updates")}>Restart to update</button>;
+  }
+  if (update.state === "downloading") {
+    return <button className="update-badge" title={`Downloading Spectra ${v}`} onClick={() => useApp.getState().setDialog("updates")}>
+      Updating… {Math.round(update.progress * 100)}%</button>;
+  }
+  if (update.state === "available") {
+    return <button className="update-badge" title={`Spectra ${v} is available`} onClick={() => useApp.getState().setDialog("updates")}>Update available</button>;
+  }
+  return null;
 }
 
 export function MenuBar() {
@@ -135,6 +159,7 @@ export function MenuBar() {
   const ref = useRef<HTMLDivElement>(null);
   const project = useApp((s) => s.project);
   const saving = useMeasure((s) => s.saving);
+  const update = useApp((s) => s.update);
 
   useEffect(() => {
     if (open === null) return;
@@ -179,6 +204,7 @@ export function MenuBar() {
         </div>
       ))}
       <div className="menubar-title">
+        <UpdateBadge update={update} />
         {project ? (
           <>
             <span>{project.name}</span>

@@ -22,7 +22,8 @@ from pathlib import Path
 
 from . import log
 from .paths import ScenePaths
-from .tools import CAPTURE_DIR, IS_WINDOWS, ToolError, capture_output, run
+from .runtime import training_home
+from .tools import IS_WINDOWS, ToolError, capture_output, run
 
 PRESETS: dict[str, dict] = {
     # default: whole-house capture on an 8 GB laptop GPU (roughly an hour; not yet measured)
@@ -37,22 +38,22 @@ _FLAG = re.compile(r"--([A-Za-z0-9_.\-]+)")
 
 
 def default_python() -> Path:
-    venv = CAPTURE_DIR / ".venv-train"
+    venv = training_home() / ".venv-train"
     return venv / ("Scripts/python.exe" if IS_WINDOWS else "bin/python")
 
 
 def kernel_cache_dir() -> Path:
     """Where PyTorch caches gsplat's compiled CUDA kernels (TORCH_EXTENSIONS_DIR).
 
-    Inside capture/ rather than %LOCALAPPDATA%: self-contained, shared by the app, the command line and
-    setup-train.ps1, and unaffected by sandboxed hosts that redirect AppData (ninja's relative header
+    Inside the training folder (capture/ in a source checkout) rather than PyTorch's default under
+    %LOCALAPPDATA%: self-contained, shared by the app, the command line and setup-train.ps1, and unaffected by sandboxed hosts that redirect AppData (ninja's relative header
     paths then resolve elsewhere and every run rebuilds the C++ files).
     """
-    return CAPTURE_DIR / ".torch-extensions"
+    return training_home() / ".torch-extensions"
 
 
 def default_gsplat() -> Path:
-    return CAPTURE_DIR / "third_party" / "gsplat"
+    return training_home() / "third_party" / "gsplat"
 
 
 def build_command(python: Path, trainer: Path, data_dir: Path, result_dir: Path, preset: str,

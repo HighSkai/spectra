@@ -269,19 +269,37 @@ Floor names you edit in `scene.json` are kept when `web` is re-run. `measure` po
 | `mesh` reports an odd ceiling height | Units or up axis guessed wrong: pass `--units m` / `--up +y` |
 | Auto alignment verdict *poor* | Use point pairs (see Alignment) |
 
+## The installed app
+
+`packaging\build.ps1` freezes this package with PyInstaller. `Spectra.exe` runs `spectra_capture.app`, and
+`spectra-capture.exe` is this command line: the app runs every processing step with it. `runtime.py` says where things
+are in each layout:
+
+| | Source checkout | Installed app |
+|---|---|---|
+| Viewer | `viewer\dist` | `current\_internal\viewer` |
+| Node tools | `capture\node_modules`, Node.js on PATH | `current\_internal\node` (node.exe included) |
+| Training environment | `capture\` | `%LOCALAPPDATA%\SpectraTraining`, or the folder set in Preferences |
+
+`SPECTRA_TRAINING_HOME` overrides the training folder; the app sets it for its steps from Preferences.
+`spectra-capture patch-gsplat <gsplat folder>` applies the Windows build fixes; `setup-train.ps1` calls it.
+
 ## Tests
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-The 38 tests cover:
+The 49 tests cover:
 
 - posed import against ground truth: camera positions to 2 mm, registration under 3 mm rms, both matrix layouts,
   zip exports, re-runs, wrong-axis detection, a missing mesh, and zip entries that try to escape the project
 - the COLMAP model gsplat reads, the Windows build fixes (pycolmap, gsplat flags and instantiations, CL), and training on phone poses in metres
 - the app server: token, cookie and Host checks, which project files may be served, measurement validation,
   background jobs, writing only to paths chosen in a save dialog, moving projects to the trash
+- updates, against a stand-in for Velopack: check, download, restart to update (never while processing runs),
+  install on close, automatic checks following the preference, a source checkout that only reports; the installed
+  app's file layout; the training-folder preference
 - SH rotation (exact to 1e-9 for degrees 1-3), covariance transforms and quaternion maths
 - gsplat-compatible PLY layout, unit and up-axis detection, floor detection
 - auto and point-pair alignment against ground truth

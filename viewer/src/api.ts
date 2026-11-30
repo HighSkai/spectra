@@ -58,11 +58,35 @@ export interface AppInfo {
   version: string;
   projectsRoot: string;
   window: boolean;
-  training: { ready: boolean; reason: string };
+  /** Installed with Spectra-win-Setup.exe (updates itself), rather than run from a source checkout. */
+  installed: boolean;
+  training: { ready: boolean; reason: string; home: string; defaultHome: string; canSetUp: boolean };
   tools: { ffmpeg: boolean; colmap: boolean };
 }
 
-export type DialogKind = "capture-folder" | "capture-zip" | "mesh" | "videos" | "save-csv" | "save-json" | "save-png";
+export interface UpdateRelease {
+  version: string;
+  notes: string;
+  size: number; // bytes to download (the delta when there is one)
+  delta: boolean;
+  url?: string;
+}
+
+export interface UpdateStatus {
+  installed: boolean;
+  current: string;
+  state: "idle" | "checking" | "up-to-date" | "available" | "downloading" | "ready" | "error";
+  latest: UpdateRelease | null;
+  progress: number;
+  error: string | null;
+  checkedAt: number | null;
+  auto: boolean;
+  scheduled: boolean;
+  /** How to update a source checkout (it can't update itself). */
+  howTo: string | null;
+}
+
+export type DialogKind = "capture-folder" | "capture-zip" | "mesh" | "videos" | "save-csv" | "save-json" | "save-png" | "training-folder";
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
@@ -106,6 +130,15 @@ export const api = {
   jobs: () => call<JobInfo[]>("GET", "/api/jobs"),
   job: (id: number, since: number) => call<JobInfo>("GET", `/api/jobs/${id}?since=${since}`),
   cancel: (id: number) => call<{ ok: boolean }>("POST", `/api/jobs/${id}/cancel`, {}),
+  updates: () => call<UpdateStatus>("GET", "/api/updates"),
+  checkUpdates: () => call<UpdateStatus>("POST", "/api/updates/check", {}),
+  downloadUpdate: () => call<UpdateStatus>("POST", "/api/updates/download", {}),
+  /** Installs the downloaded update and reopens Spectra (the window closes). */
+  restartToUpdate: () => call<UpdateStatus>("POST", "/api/updates/restart", {}),
+  /** File > Exit: closes Spectra (the window asks first while processing runs). */
+  quit: () => call<{ ok: boolean }>("POST", "/api/quit", {}),
+  /** Opens a console window running the GPU training setup. */
+  setupTraining: () => call<{ ok: boolean; home: string }>("POST", "/api/training/setup", {}),
   /** Native file dialog; throws if there is no Spectra window (browser mode). */
   dialog: (kind: DialogKind, name?: string) => call<{ paths: string[] }>("POST", "/api/dialog", { kind, name }),
 };

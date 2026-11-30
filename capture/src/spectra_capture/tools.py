@@ -11,10 +11,7 @@ from collections import deque
 from pathlib import Path
 
 from . import log
-
-CAPTURE_DIR = Path(__file__).resolve().parents[2]
-REPO_DIR = CAPTURE_DIR.parent
-IS_WINDOWS = os.name == "nt"
+from .runtime import CAPTURE_DIR, IS_WINDOWS, REPO_DIR, node_command
 
 
 class ToolError(RuntimeError):
@@ -40,7 +37,10 @@ def which(*names: str, env: str | None = None, extra_dirs: tuple[str | Path, ...
 
 
 def node_tool(name: str) -> list[str]:
-    """Command prefix for a CLI installed by `npm install` in capture/."""
+    """Command prefix for a Node CLI: bundled with the installed app, or from `npm install` in capture/."""
+    bundled = node_command(name)
+    if bundled:
+        return bundled
     exe = CAPTURE_DIR / "node_modules" / ".bin" / (name + (".cmd" if IS_WINDOWS else ""))
     if exe.exists():
         return [str(exe)]

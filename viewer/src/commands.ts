@@ -34,6 +34,18 @@ function safeName(s: string) {
 
 export const cmd = {
   newProject: () => useApp.getState().setDialog("new"),
+  exit: () => {
+    const s = useApp.getState();
+    const busy = s.job?.state === "running" || s.job?.state === "queued";
+    // the native window asks itself while processing runs; a browser tab can't, so ask here
+    if (busy && !s.info?.window && !window.confirm("Processing is still running. Quitting stops it; you can resume it later. Quit?")) return;
+    void api.quit().catch((e) => s.toast((e as Error).message, "error"));
+  },
+  checkUpdates: () => {
+    useApp.getState().setDialog("updates");
+    const s = useApp.getState().update?.state;
+    if (s !== "downloading" && s !== "ready") void useApp.getState().checkUpdates();
+  },
   home: () => {
     useMeasure.getState().clear();
     useApp.getState().closeProject();

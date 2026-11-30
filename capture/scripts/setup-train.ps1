@@ -1,6 +1,8 @@
 <#
 .SYNOPSIS
-  Creates the GPU training environment for Spectra: capture/.venv-train with PyTorch + gsplat.
+  Creates the GPU training environment for Spectra: .venv-train with PyTorch + gsplat, in capture/
+  (source checkout) or in the folder given by -Root (the installed app uses %LOCALAPPDATA%\SpectraTraining
+  and starts this script from Process > Set Up GPU Training).
 
 .DESCRIPTION
   RTX 50-series (Blackwell, sm_120) GPUs need a CUDA 12.8+ build of PyTorch. gsplat compiles
@@ -29,10 +31,18 @@ param(
   [string]$CudaArch = '12.0',       # RTX 5060 = Blackwell sm_120
   [switch]$CheckOnly,
   [switch]$SkipSmokeTest,
-  [switch]$WithoutGpu               # the dGPU may be off (Eco mode): install anyway, skip the GPU test
+  [switch]$WithoutGpu,              # the dGPU may be off (Eco mode): install anyway, skip the GPU test
+  [string]$Root = '',               # training folder (default: capture/, next to this script's folder)
+  [string]$Uv = '',                 # uv.exe to use (the installed app bundles one)
+  [string]$AppCli = ''              # spectra-capture.exe of the installed app (applies the gsplat fixes)
 )
 $ErrorActionPreference = 'Stop'
-$Root = Split-Path -Parent $PSScriptRoot
+$CaptureDir = Split-Path -Parent $PSScriptRoot
+if (-not $Root) { $Root = $CaptureDir }
+New-Item -ItemType Directory -Force $Root | Out-Null
+$Root = (Resolve-Path $Root).Path
+$Host.UI.RawUI.WindowTitle = 'Spectra: GPU training setup'
+Write-Host "Training folder: $Root"
 $Venv = Join-Path $Root '.venv-train'
 $Py = Join-Path $Venv 'Scripts\python.exe'
 $Gsplat = Join-Path $Root 'third_party\gsplat'
@@ -94,9 +104,10 @@ else {
     '--override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"')
 }
 
-# uv: on PATH, or installed into Spectra's own venv (pip install uv), which needs no installer.
-$appUv = Join-Path $Root '.venv\Scripts\uv.exe'
-if (-not (Get-Command uv -ErrorAction SilentlyContinue) -and (Test-Path $appUv)) { $env:PATH = "$(Split-Path $appUv);$env:PATH" }
+# uv: the one given (bundled with the installed app), on PATH, or in Spectra's own venv (pip install uv).
+$appUv = if ($Uv) { $Uv } else { Join-Path $CaptureDir '.venv\Scripts\uv.exe' }
+if ($Uv -and (Test-Path $Uv)) { $env:PATH = "$(Split-Path $Uv);$env:PATH" }
+elseif (-not (Get-Command uv -ErrorAction SilentlyContinue) -and (Test-Path $appUv)) { $env:PATH = "$(Split-Path $appUv);$env:PATH" }
 if (Get-Command uv -ErrorAction SilentlyContinue) { Write-Ok "uv ($((Get-Command uv).Source))" }
 else { $problems.Add('uv not found: run capture\.venv\Scripts\python.exe -m pip install uv (or winget install --id=astral-sh.uv -e)') }
 
@@ -157,10 +168,12 @@ Write-Step 'Trainer requirements (fused-ssim compiles a CUDA extension, this tak
 Invoke-Native 'trainer requirements' { uv pip install --python $Py --no-build-isolation -r $tmpReq }
 
 # gsplat v1.5.3 needs two small fixes to compile with MSVC (see GSPLAT_FIXES notes in train.py).
-$appPy = Join-Path $Root '.venv\Scripts\python.exe'
-if (-not (Test-Path $appPy)) { throw 'Run setup.ps1 first (it creates capture\.venv, which patches gsplat for Windows)' }
-Invoke-Native 'gsplat Windows fixes' {
-  & $appPy -c "import sys; from pathlib import Path; from spectra_capture.train import patch_gsplat; patch_gsplat(Path(sys.argv[1]))" $Gsplat
+if ($AppCli) {
+  Invoke-Native 'gsplat Windows fixes' { & $AppCli patch-gsplat $Gsplat }
+} else {
+  $appPy = Join-Path $CaptureDir '.venv\Scripts\python.exe'
+  if (-not (Test-Path $appPy)) { throw 'Run setup.ps1 first (it creates capture\.venv, which patches gsplat for Windows)' }
+  Invoke-Native 'gsplat Windows fixes' { & $appPy -m spectra_capture patch-gsplat $Gsplat }
 }
 
 # Build the kernels exactly as `spectra-capture train` will use them: same cache folder
@@ -174,4 +187,4 @@ if (-not $SkipSmokeTest) {
   Write-Step 'Compiling gsplat CUDA kernels + test render (first run can take 10-20 minutes)'
   Invoke-Native 'smoke test' { & $Py (Join-Path $PSScriptRoot 'gsplat_smoke.py') }
 }
-Write-Host 'Training environment ready. Next: spectra-capture train --scene <name>' -ForegroundColor Green
+Write-Host 'Training environment ready. In Spectra: Process > Train Gaussian Splat (or spectra-capture train --scene <name>).' -ForegroundColor Green
