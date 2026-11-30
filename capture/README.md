@@ -112,6 +112,7 @@ spectra-capture status --scene demo
 ## Posed capture (recommended)
 
 ```powershell
+spectra-capture import --scene C:\Scans\living-room --input 4e640da2e3.zip           # Stray Scanner: no mesh needed
 spectra-capture import --scene C:\Scans\living-room --input "Living room.zip" [--mesh "Living room.obj"]
 spectra-capture train  --scene C:\Scans\living-room --preset quick      # needs .venv-train (setup-train.ps1)
 spectra-capture align  --scene C:\Scans\living-room --check --no-icp
@@ -121,13 +122,26 @@ spectra-capture web    --scene C:\Scans\living-room
 `import` copies (or unzips) the export into `raw/capture/`, so the project doesn't depend on the phone export staying
 where it was. Then it:
 
-1. **Reads the frames.** 3d Scanner App: `frame_NNNNN.jpg` + `frame_NNNNN.json` (`cameraPoseARFrame`, `intrinsics`),
-   `depth_NNNNN.png` (16-bit millimetres) and `conf_NNNNN.png`. nerfstudio: `transforms.json` with `fl_x/fl_y/cx/cy`,
-   a `transform_matrix` per frame and an optional `depth_file_path`.
+1. **Reads the frames.**
+   - Stray Scanner (`stray.py`): `rgb.mp4`, `depth/NNNNNN.png` (16-bit millimetres), `confidence/NNNNNN.png` and
+     `odometry.csv` (position, quaternion and intrinsics per frame). The video is decoded with PyAV. A frame is
+     kept each time the phone has moved 3 cm or turned 3 degrees, the sharpest of the frames in between, and saved
+     at 1600 px.
+   - 3d Scanner App: `frame_NNNNN.jpg` + `frame_NNNNN.json` (`cameraPoseARFrame`, `intrinsics`),
+     `depth_NNNNN.png` (16-bit millimetres) and `conf_NNNNN.png`.
+   - nerfstudio: `transforms.json` with `fl_x/fl_y/cx/cy`, a `transform_matrix` per frame and an optional
+     `depth_file_path`.
 2. **Checks the conventions against the data.** Row- vs column-major comes from where the (0, 0, 0, 1) row sits.
    OpenGL vs OpenCV camera axes come from projecting each photo's LiDAR depth into a neighbouring photo: only the
    right convention makes them agree. The median disagreement is logged ("photos agree on depth to 0.5 cm").
-3. **Brings the mesh into the world frame** (as `mesh` does), finding it inside the export if it isn't given.
+3. **Gets the mesh.** It uses the mesh given, or one inside the export. Otherwise (Stray Scanner never has one) it
+   builds the mesh from the depth maps (`fusion.py`):
+   - Every frame's high-confidence depth goes into a truncated signed distance field on 1.5 cm voxels, so each
+     voxel averages hundreds of readings.
+   - Surface nets then extract the surface: smooth, evenly sized triangles that plane fitting works well on.
+   - The result is `raw/lidar-fused.ply`, in the photos' own frame.
+
+   Either way the mesh is then brought into the world frame, as `mesh` does.
 4. **Picks frames**: sharp ones that each add a viewpoint (at least 4 cm or 4 degrees from the last), at most 600.
 5. **Builds a LiDAR point cloud** (high-confidence depth, 1.5 cm voxels, coloured from the photos) to start the splat.
 6. **Registers the photos to the mesh.** The mesh normally shares ARKit's frame, so a rigid ICP and then a
@@ -290,8 +304,11 @@ are in each layout:
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-The 49 tests cover:
+The 54 tests cover:
 
+- Stray Scanner import from a synthetic export (video, depth, odometry): the mesh built from depth lies within a few mm
+  of the true room, cameras land within 5 mm; old and new `odometry.csv` layouts; surface nets on an exact sphere
+  (sub-millimetre, watertight, normals outward)
 - posed import against ground truth: camera positions to 2 mm, registration under 3 mm rms, both matrix layouts,
   zip exports, re-runs, wrong-axis detection, a missing mesh, and zip entries that try to escape the project
 - the COLMAP model gsplat reads, the Windows build fixes (pycolmap, gsplat flags and instantiations, CL), and training on phone poses in metres

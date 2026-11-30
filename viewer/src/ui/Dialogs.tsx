@@ -51,7 +51,7 @@ function PathField({ label, value, onChange, kinds, placeholder, multiple }: {
 }
 
 const KINDS = [
-  { id: "posed", title: "iPhone capture", icon: Icon.phone, desc: "Photos, LiDAR depth and camera poses from one scan (3d Scanner App 'All Data', or a transforms.json). Best: the splat lines up with the mesh by itself." },
+  { id: "posed", title: "iPhone capture", icon: Icon.phone, desc: "Video or photos, LiDAR depth and camera poses from one scan: Stray Scanner (free), 3d Scanner App 'All Data', or a transforms.json. Best: the splat lines up with the mesh by itself." },
   { id: "mesh", title: "LiDAR mesh only", icon: Icon.mesh, desc: "Just the scan's mesh (OBJ, GLB, PLY). Measure straight away; no splat." },
   { id: "mesh-video", title: "Mesh + video", icon: Icon.video, desc: "A LiDAR mesh plus a separate walkthrough video. COLMAP solves the video's camera poses (needs COLMAP)." },
 ] as const;
@@ -109,10 +109,10 @@ export function NewProjectDialog() {
       </div>
       {kind === "posed" && (
         <PathField label="Capture export (folder or .zip)" value={capture} onChange={(v) => setCapture(v as string)}
-                   placeholder="C:\Users\you\Downloads\Living room.zip"
+                   placeholder="C:\Users\you\Downloads\scan.zip"
                    kinds={[{ kind: "capture-zip", label: "Zip…" }, { kind: "capture-folder", label: "Folder…" }]} />
       )}
-      <PathField label={kind === "posed" ? "Mesh (only if it isn't inside the export)" : "LiDAR mesh"} value={mesh}
+      <PathField label={kind === "posed" ? "Mesh (optional: built from the LiDAR depth when the export has none)" : "LiDAR mesh"} value={mesh}
                  onChange={(v) => setMesh(v as string)} placeholder="Living room.obj" kinds={[{ kind: "mesh", label: "Browse…" }]} />
       {kind === "mesh-video" && (
         <PathField label="Walkthrough video(s)" value={videos} multiple onChange={(v) => setVideos(v as string[])}
@@ -341,21 +341,22 @@ export function ShortcutsDialog() {
 
 export function GuideDialog() {
   return (
-    <Modal title="Capturing with an iPhone" width={600}>
+    <Modal title="Capturing with an iPhone" width={620}>
       <div className="guide">
-        <p>You need an iPhone or iPad with LiDAR (Pro models since the iPhone 12 Pro) and a scanning app that can export its raw data: the photos, the LiDAR depth and the camera poses. 3d Scanner App does this (its "All Data" export); so does anything that writes a nerfstudio <code>transforms.json</code> with depth.</p>
+        <p>You need an iPhone or iPad with LiDAR (Pro models since the iPhone 12 Pro) and a scanning app that saves the raw scan: the camera images, the LiDAR depth and where the phone was for each frame. <b>Stray Scanner</b> does this and is free (App Store, open source). 3d Scanner App's "All Data" export and apps that write a nerfstudio <code>transforms.json</code> with depth work too.</p>
         <h3>Scan</h3>
         <ul>
-          <li>Use the LiDAR mode, in good, even light. Turn on every lamp; avoid strong sun patches.</li>
+          <li>In Stray Scanner, tap record and walk the room. Good, even light helps: turn on every lamp, avoid strong sun patches.</li>
           <li>Move slowly and keep 0.5 to 3 m from surfaces. Sweep walls from floor to ceiling, and get the floor and corners.</li>
           <li>Walk a loop and finish where you started: the phone corrects its drift when it sees the start again.</li>
           <li>Mirrors, windows and glossy black surfaces confuse LiDAR. Expect gaps there.</li>
-          <li>Scan one room or a few connected rooms per project. Very long scans drift more.</li>
+          <li>Scan one room or a few connected rooms per project; a minute or two is plenty. Very long scans drift more.</li>
         </ul>
         <h3>Export</h3>
         <ul>
-          <li>Export the raw data ("All Data") as a .zip, and the model as OBJ. If the OBJ isn't inside the zip, pick it separately in New Project.</li>
-          <li>Copy both to this computer (AirDrop, iCloud Drive, a cable), then File → New Project.</li>
+          <li>Each Stray Scanner scan is a folder (video, depth, poses). In the Files app, long-press it and choose Compress, then AirDrop or save the .zip to this computer.</li>
+          <li>Then File → New Project → iPhone capture, and pick the .zip. Spectra builds the LiDAR mesh from the depth, so there is no mesh to pick.</li>
+          <li>With 3d Scanner App, export "All Data" as a .zip and the model as OBJ, and pick both.</li>
         </ul>
         <h3>For the most accurate measurements</h3>
         <ul>

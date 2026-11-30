@@ -86,14 +86,20 @@ def test_unzip_refuses_escapes(tmp_path):
     assert not (tmp_path / "evil.txt").exists()
 
 
-def test_needs_a_mesh(export, tmp_path):
+def test_without_a_mesh_builds_one_from_depth(export, tmp_path):
     src = tmp_path / "nomesh"
     src.mkdir()
     for f in export.iterdir():
         if f.suffix != ".obj":
             (src / f.name).write_bytes(f.read_bytes())
+    s = posed.import_capture(ScenePaths(tmp_path / "p"), src)
+    assert s["mesh"].endswith(posed.FUSED_MESH) and s["mesh_fused"]["triangles"] > 10_000
+    assert s["registration"]["rmse_m"] < 0.006
+    # no mesh and no depth: nothing to measure on
+    for f in src.glob("depth_*"):
+        f.unlink()
     with pytest.raises(ToolError, match="mesh"):
-        posed.import_capture(ScenePaths(tmp_path / "p"), src)
+        posed.import_capture(ScenePaths(tmp_path / "q"), src)
 
 
 def test_matrix_layouts():

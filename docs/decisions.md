@@ -28,6 +28,14 @@ The main library and design choices, and what they were weighed against.
 | Node tools in the app | **Bundled node.exe** with a pruned `node_modules` (Windows x64 only, no source maps) | gltfpack and splat-transform keep working exactly as in a source checkout (vs porting SPZ writing and mesh simplification to Python) |
 | Training environment | **Outside the install folder** (`%LOCALAPPDATA%\SpectraTraining`) | Updates replace the install folder and a reinstall wipes it; PyTorch, gsplat and the compiled kernels take several GB and minutes to rebuild |
 
+## 0.5.1: Stray Scanner
+
+| Area | Choice | Why (alternatives considered) |
+|---|---|---|
+| Recommended capture app | **Stray Scanner** | Free and open source, and it saves exactly what the splat needs: video, LiDAR depth with confidence, and ARKit poses and intrinsics per frame (vs 3d Scanner App, whose exports are now partly behind a subscription) |
+| Video decoding | **PyAV** | FFmpeg's decoders inside Python, LGPL, about 40 MB. It decodes a minute of 1920 x 1440 HEVC in about 6 s (vs OpenCV: much larger for one feature; vs a system ffmpeg.exe: one more thing to install or ship) |
+| Mesh from depth | **Own TSDF fusion + surface nets** in numpy | No library needed. An exact SDF sphere comes out to 0.2 mm at 2 cm voxels, and a synthetic room to a few mm (vs Open3D: no build for Python 3.15 and several hundred MB; vs marching cubes from scikit-image: a dependency for one function, with thinner triangles) |
+
 ## Kept from earlier versions
 
 | Area | Choice | Why |

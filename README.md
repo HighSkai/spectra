@@ -3,12 +3,12 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/release-v0.5.0-31a8ff?labelColor=2b2b2b" alt="Release v0.5.0">
+  <img src="https://img.shields.io/badge/release-v0.5.1-31a8ff?labelColor=2b2b2b" alt="Release v0.5.1">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-31a8ff?labelColor=2b2b2b" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/python-3.11+-31a8ff?labelColor=2b2b2b" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/viewer-three.js%20%2B%20Spark-31a8ff?labelColor=2b2b2b" alt="three.js and Spark">
   <img src="https://img.shields.io/badge/training-gsplat-31a8ff?labelColor=2b2b2b" alt="gsplat">
-  <img src="https://img.shields.io/badge/tests-73%20passing-2d9d78?labelColor=2b2b2b" alt="73 tests passing">
+  <img src="https://img.shields.io/badge/tests-78%20passing-2d9d78?labelColor=2b2b2b" alt="78 tests passing">
   <img src="https://img.shields.io/badge/runs-100%25%20local-2d9d78?labelColor=2b2b2b" alt="Runs entirely on your computer">
 </p>
 
@@ -80,8 +80,14 @@ that shows the cursor position.
 
 **Capture and processing**
 
-- **iPhone posed capture.** Imports photos, LiDAR depth and ARKit camera poses together: 3d Scanner App's
-  "All Data" export, or any nerfstudio `transforms.json`.
+- **iPhone posed capture.** Imports video or photos, LiDAR depth and ARKit camera poses together:
+  - **Stray Scanner** (free): its video is decoded and the sharpest frames are kept.
+  - 3d Scanner App's "All Data" export.
+  - Any nerfstudio `transforms.json`.
+- **A mesh from the LiDAR depth** when the export has none, as with Stray Scanner.
+  - Every depth map is fused into one surface on 1.5 cm voxels, averaging hundreds of readings per point.
+  - Surface nets then extract smooth, even triangles to measure on.
+- **Phone poses, checked.**
   - The splat is trained directly on the phone's metric poses, in the mesh's frame. There's no COLMAP step and no
     scale guess.
   - Pose layout (row- or column-major) and camera axes are detected from the data. Depth from different photos has
@@ -343,15 +349,21 @@ package from the previous release.
 
 ## Capturing
 
-You need a **LiDAR iPhone or iPad** (Pro models since the iPhone 12 Pro) and an app that exports the raw scan: photos,
-LiDAR depth and camera poses. **3d Scanner App** does this with its "All Data" export. Apps that write a nerfstudio
-`transforms.json` with depth work too.
+You need a **LiDAR iPhone or iPad** (Pro models since the iPhone 12 Pro) and an app that saves the raw scan: the camera
+images, LiDAR depth and camera poses.
 
-1. Scan in LiDAR mode, in even light, moving slowly 0.5-3 m from surfaces.
+- **[Stray Scanner](https://apps.apple.com/app/id1557051662)** is recommended. It's free and open source, and Spectra
+  builds the mesh from its depth, so there's nothing else to export.
+- 3d Scanner App's "All Data" export (with the model as OBJ) also works, as do apps that write a nerfstudio
+  `transforms.json` with depth.
+
+1. In Stray Scanner, record while walking the room slowly, 0.5-3 m from surfaces, in even light.
    - Sweep the walls from floor to ceiling, including the floor and the corners.
    - Finish where you started, so the phone can correct its drift.
-2. Export the raw data as a zip, and the model as OBJ. If the OBJ isn't inside the zip, you pick it separately.
-3. Copy both to the PC, then **File → New Project → iPhone capture**.
+   - A minute or two per room is plenty.
+2. Each scan is a folder. In the Files app, long-press it and choose **Compress**, then AirDrop or save the `.zip`
+   to the PC.
+3. **File → New Project → iPhone capture**, and pick the `.zip`.
 
 The full checklist is in the app under **Help → Capturing with an iPhone**.
 
@@ -451,7 +463,7 @@ docs/            decisions, logo, banner and screenshots
 
 | Suite | Tests | Covers |
 |---|---|---|
-| Capture and app (`capture/`, pytest) | 49 | posed import, matrix layouts, axis detection, registration and camera positions against ground truth, zip safety, the COLMAP model, the Windows build fixes for gsplat and pycolmap, the app server's access control, projects, jobs and measurements, the updater (check, download, restart, install on close, automatic checks), the installed app's file layout, plus the 0.3 pipeline tests |
+| Capture and app (`capture/`, pytest) | 54 | Stray Scanner import (video, odometry, a mesh built from depth, checked against the true room and camera path), surface extraction on an exact sphere, posed import, matrix layouts, axis detection, registration and camera positions against ground truth, zip safety, the COLMAP model, the Windows build fixes for gsplat and pycolmap, the app server's access control, projects, jobs and measurements, the updater (check, download, restart, install on close, automatic checks), the installed app's file layout, plus the 0.3 pipeline tests |
 | Workspace (`viewer/`, vitest) | 24 | units and parsing, plane fitting, plane intersections, areas, every measurement type, calibration, CSV export, snapping on a noisy scan, the section box, walk physics |
 
 ```powershell
@@ -464,13 +476,17 @@ npm --prefix viewer test
 
 ## Not verified yet
 
-- **A real iPhone export.**
-  - The 3d Scanner App reader follows that app's documented "All Data" layout. It was tested against synthetic exports
-    in both matrix layouts and both axis conventions, and it checks its guesses against the data.
-  - The first real export is still the real test, and the import log reports what it detected.
-- **Training on real photos.** Training works end to end on the reference laptop, from the app's Process panel as
-  well as the command line. The splats so far come from simulated photos. Real phone photos will take longer and
-  will show how much detail a full 30,000-step run brings out.
+- **Measurements against a tape on a real scan.** Two real Stray Scanner scans of a bedroom (iPhone, 34 and 44
+  seconds) went through the whole pipeline:
+  - **Import:** about 2.5 minutes. The poses agree with the LiDAR depth to 1.1-1.3 cm.
+  - **Mesh:** 620,000-730,000 triangles, built from 880-1,000 depth maps.
+  - **Training:** a quick 7,000-step splat in 7 minutes. It landed on the mesh with an identity transform.
+
+  The phone's tracking drifted by 4-8 cm between passes over the same walls, so some walls came out doubled. Spectra
+  now warns when a scan drifted like this; correcting it is on the roadmap. Those scans were quick and handheld from
+  one spot; a slow loop around the room drifts less.
+- **3d Scanner App's real export.** Its reader follows that app's documented "All Data" layout and was tested on
+  synthetic exports in both matrix layouts and both axis conventions.
 - **Updating from GitHub.** The real installer and updater were tested end to end against a local release feed:
   - install
   - automatic check and delta download
@@ -486,7 +502,8 @@ npm --prefix viewer test
 - [x] Local application with native window, projects and background processing
 - [x] Posed iPhone import, splat training on phone poses, measuring with plane-fit snapping and calibration
 - [x] GPU training verified on Windows 11 (RTX 5060, CUDA 13.5), installed by one script
-- [ ] First real iPhone scan end to end (import, train, measure, compare with a tape)
+- [x] Real iPhone scans end to end with Stray Scanner (import, mesh from depth, training)
+- [ ] Correct the phone's tracking drift before fusing (re-align each frame to the scan), then compare with a tape
 - [ ] Measure directly on the splat where the mesh has holes (glass, mirrors)
 - [ ] Orthographic views and a printable floor plan export (PDF / DXF)
 - [x] Installer with automatic updates (no Python or Node needed)

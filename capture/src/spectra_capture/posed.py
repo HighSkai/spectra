@@ -9,6 +9,10 @@ Readers:
   intrinsics), depth_00000.png (16-bit, millimetres) and conf_00000.png (0-2)
 * nerfstudio transforms.json (fl_x/fl_y/cx/cy, frames[].transform_matrix, optional
   depth_file_path), which Record3D, Polycam (via ns-process-data) and others produce
+* Stray Scanner (free): rgb.mp4 + depth/ + confidence/ + odometry.csv (stray.py)
+
+When the export has no mesh (Stray Scanner never does), the LiDAR mesh is built from the depth
+maps themselves (fusion.py), in the photos' own frame.
 
 Both normally store camera-to-world matrices with OpenGL camera axes (x right, y up, looking
 down -z). Neither the matrix layout nor the axes are taken on trust: a rigid transform's bottom
@@ -46,6 +50,7 @@ IMAGE_EXTS = (".jpg", ".jpeg", ".png")
 MESH_EXTS = (".obj", ".glb", ".gltf", ".ply")
 MAX_LONG_SIDE = 1600
 MAX_EXTRACT_BYTES = 40 * 1024 ** 3
+FUSED_MESH = "lidar-fused.ply"
 PINHOLE = 1  # COLMAP camera model id
 
 
@@ -70,6 +75,7 @@ class PosedCapture:
     layout: str = "row-major"
     depth_scale: float = 0.001
     notes: list[str] = field(default_factory=list)
+    depth_frames: list[PosedFrame] = field(default_factory=list)  # all frames with depth, if more than `frames`
 
 
 # --------------------------------------------------------------------------- staging
@@ -108,11 +114,12 @@ def stage(source: Path, dest: Path) -> None:
 
 
 def find_capture_root(folder: Path, max_depth: int = 4) -> Path | None:
-    """The folder holding frame_*.json or transforms.json (exports are often nested once or twice)."""
+    """The folder holding frame_*.json, transforms.json or a Stray Scanner export (often nested)."""
     queue = [(folder, 0)]
     while queue:
         d, depth = queue.pop(0)
-        if (d / "transforms.json").exists() or next(d.glob("frame_*.json"), None) is not None:
+        if ((d / "transforms.json").exists() or next(d.glob("frame_*.json"), None) is not None
+                or ((d / "odometry.csv").exists() and (d / "rgb.mp4").exists())):
             return d
         if depth < max_depth:
             queue += [(c, depth + 1) for c in sorted(d.iterdir()) if c.is_dir() and not c.name.startswith(".")]
@@ -122,7 +129,7 @@ def find_capture_root(folder: Path, max_depth: int = 4) -> Path | None:
 def find_mesh(folder: Path) -> Path | None:
     """A mesh file inside an export, preferring OBJ/glTF (PLY is often a point cloud)."""
     found = [p for p in folder.rglob("*") if p.suffix.lower() in MESH_EXTS and p.is_file()
-             and "point" not in p.stem.lower()]
+             and "point" not in p.stem.lower() and p.name != FUSED_MESH]
     found.sort(key=lambda p: (MESH_EXTS.index(p.suffix.lower()), -p.stat().st_size))
     return found[0] if found else None
 
@@ -580,6 +587,32 @@ def write_dataset(paths: ScenePaths, cap: PosedCapture, idx: list[int], flip: np
 # --------------------------------------------------------------------------- the import step
 
 
+def fuse_depth_mesh(paths: ScenePaths, frames: list[PosedFrame], flip: np.ndarray, depth_scale: float,
+                    max_views: int = 1200) -> tuple[Path, dict]:
+    """Fuse the export's depth maps into raw/lidar-fused.ply (capture frame, metres)."""
+    from .fusion import DepthView, fuse
+
+    usable = [f for f in frames if f.depth is not None]
+    usable = usable[:: max(1, int(np.ceil(len(usable) / max_views)))]
+
+    def view(i: int):
+        f = usable[i]
+        d = load_depth(f, depth_scale)
+        if d is None or not (d > 0).any():
+            return None
+        return DepthView(d, depth_intrinsics(f.K, f.width, f.height, d.shape[1], d.shape[0]), f.c2w @ flip)
+
+    mesh, info = fuse(view, len(usable))
+    if len(mesh.faces) < 1000:
+        raise ToolError("couldn't build a mesh from the depth maps (too little LiDAR depth) - scan more slowly, "
+                        "closer to the surfaces")
+    paths.raw.mkdir(parents=True, exist_ok=True)
+    out = paths.raw / FUSED_MESH
+    mesh.export(out)
+    log.ok(f"{info['triangles']:,} triangles from {info['views']} depth maps ({info['voxel_m'] * 100:.1f} cm voxels)")
+    return out, info
+
+
 def import_capture(paths: ScenePaths, source: Path | None, mesh: Path | None = None, *,
                    max_frames: int = 600, up: str = "auto", units: str = "auto") -> dict:
     from . import meshprep
@@ -591,11 +624,16 @@ def import_capture(paths: ScenePaths, source: Path | None, mesh: Path | None = N
         raise ToolError(f"no capture in {paths.capture_raw} - pass the export folder or .zip")
     root = find_capture_root(paths.capture_raw)
     if root is None:
-        raise ToolError("no posed capture found: expected frame_*.json files (3d Scanner App, All Data) "
-                        "or a transforms.json")
+        raise ToolError("no posed capture found: expected a Stray Scanner export (odometry.csv + rgb.mp4), "
+                        "frame_*.json files (3d Scanner App, All Data) or a transforms.json")
 
     log.step(f"Reading {root.relative_to(paths.root)}")
-    cap = read_capture(root)
+    from .stray import is_stray, read_stray
+
+    if is_stray(root):
+        cap = read_stray(root, paths.capture_raw / "_frames")
+    else:
+        cap = read_capture(root)
     log.info(f"{cap.format}: {len(cap.frames)} frames, poses stored {cap.layout}")
 
     if mesh is not None:
@@ -609,17 +647,15 @@ def import_capture(paths: ScenePaths, source: Path | None, mesh: Path | None = N
         mesh = dest
     else:
         mesh = find_mesh(paths.capture_raw) or find_mesh(paths.raw)
-    if mesh is None:
-        raise ToolError("no LiDAR mesh found. Export the same scan as OBJ (or GLB) too, and pick it as the mesh "
-                        "- measurements are taken on it")
-
-    log.step(f"Bringing the mesh into the world frame ({mesh.name})")
-    world_mesh, info = meshprep.build_world_mesh(paths, mesh, up=up, units=units)
-    mesh_pts, mesh_normals = meshprep.sample_surface(world_mesh, 200_000)
+    all_depth = cap.depth_frames or cap.frames
+    if mesh is None and not any(f.depth is not None for f in all_depth):
+        raise ToolError("no LiDAR mesh and no depth found. Export the same scan as OBJ (or GLB) too, and pick it "
+                        "as the mesh - measurements are taken on it")
 
     with_depth = [i for i, f in enumerate(cap.frames) if f.depth is not None]
-    probe = with_depth[:: max(1, len(with_depth) // 12)][:12]
-    cap.depth_scale = guess_depth_scale([load_raw_depth(cap.frames[i].depth) for i in probe], cap.depth_scale)
+    probe_frames = [f for f in all_depth if f.depth is not None]
+    probe_frames = probe_frames[:: max(1, len(probe_frames) // 12)][:12]
+    cap.depth_scale = guess_depth_scale([load_raw_depth(f.depth) for f in probe_frames], cap.depth_scale)
     log.step("Checking the camera poses against the LiDAR depth")
     depths: list[np.ndarray | None] = [None] * len(cap.frames)
     check_idx = with_depth[:: max(1, len(with_depth) // 400)]
@@ -635,6 +671,16 @@ def import_capture(paths: ScenePaths, source: Path | None, mesh: Path | None = N
             cap.notes.append(f"the photos disagree on depth by {agree * 100:.0f} cm - the phone's tracking may "
                              "have drifted; keep scans slower and shorter")
     cap.notes += sub.notes
+
+    fused = None
+    if mesh is None:
+        log.step("Building the LiDAR mesh from the depth maps")
+        mesh, fused = fuse_depth_mesh(paths, all_depth, flip, cap.depth_scale)
+        up, units = ("+y" if up == "auto" else up), ("m" if units == "auto" else units)
+
+    log.step(f"Bringing the mesh into the world frame ({mesh.name})")
+    world_mesh, info = meshprep.build_world_mesh(paths, mesh, up=up, units=units)
+    mesh_pts, mesh_normals = meshprep.sample_surface(world_mesh, 200_000)
 
     log.step("Choosing frames")
     idx = select_frames(cap.frames, flip, max_frames=max_frames)
@@ -654,6 +700,12 @@ def import_capture(paths: ScenePaths, source: Path | None, mesh: Path | None = N
     log.step("Registering the photos to the mesh")
     world_from_capture, reg = register(pts, mesh_pts, mesh_normals, info.transform)
     cap.notes += reg["notes"]
+    if fused is not None and reg["rmse_m"] > 0.01:
+        # The mesh was built from these same readings, so a large residual means passes over the same
+        # surface disagree: the phone's tracking drifted between them, and walls come out doubled.
+        cap.notes.append(f"LiDAR readings from different moments of the scan disagree by about "
+                         f"{reg['rmse_m'] * 200:.0f} cm (the phone's tracking drifted), so measurements may be off "
+                         "by that much. Scan slower, standing up, and walk one loop around the room")
     (log.ok if reg["fitness"] >= 0.6 else log.warn)(
         f"{reg['method']}: {reg['fitness']:.0%} of LiDAR points within 3 cm of the mesh surface "
         f"(rms {reg['rmse_m'] * 1000:.1f} mm)")
@@ -666,7 +718,7 @@ def import_capture(paths: ScenePaths, source: Path | None, mesh: Path | None = N
         "axis_check": {k: {kk: (round(vv, 4) if isinstance(vv, float) and np.isfinite(vv) else vv)
                            for kk, vv in v.items()} for k, v in scores.items()},
         "registration": {k: v for k, v in reg.items() if k != "notes"},
-        "world_from_capture": world_from_capture.to_json(), "points": int(len(pts)),
+        "world_from_capture": world_from_capture.to_json(), "points": int(len(pts)), "mesh_fused": fused,
         "notes": cap.notes, "dataset": str(paths.posed),
     }
     paths.posed_summary.write_text(json.dumps(summary, indent=2, default=float), encoding="utf-8")

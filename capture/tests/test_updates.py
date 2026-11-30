@@ -240,3 +240,18 @@ def test_updater_without_velopack_install():
     up = Updater()
     assert up.mgr is None and up.status()["installed"] is False
     assert updates.how_to_update() == updates.SOURCE_HOW_TO
+
+
+def test_a_second_copy_gets_its_own_port(tmp_path):
+    # Windows lets a second socket share a port under SO_REUSEADDR; requests would then reach either copy
+    def state():
+        return AppState(Library(tmp_path / "projects"), tmp_path, tmp_path / "prefs.json")
+
+    first = make_server(state(), 0)
+    port = first.server_address[1]
+    second = make_server(state(), port)
+    try:
+        assert second.server_address[1] != port
+    finally:
+        first.server_close()
+        second.server_close()

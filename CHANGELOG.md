@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.5.1 (2026-11-30)
+
+Spectra now reads **Stray Scanner** exports, a free iPhone app, and builds the LiDAR mesh from the depth, so a scan
+needs no other app or export. This is also the first release tested on real iPhone scans.
+
+### Stray Scanner
+
+- **File → New Project → iPhone capture** takes a Stray Scanner scan (.zip or folder): `rgb.mp4`, `depth/`,
+  `confidence/` and `odometry.csv`.
+- The video is decoded with PyAV (new dependency). A frame is kept each time the phone has moved 3 cm or turned 3
+  degrees, the sharpest of those in between. A minute of 1920 x 1440 HEVC is read in about 30 s.
+- It uses ARKit's intrinsics for each frame (the focal length changes as the camera refocuses).
+
+### Mesh from depth
+
+- Any posed capture without a mesh gets one built from its depth maps (`fusion.py`):
+  - TSDF fusion on 1.5 cm voxels, then surface nets.
+  - Rays about one voxel apart, with depth interpolated within each surface but not across edges.
+- Tested on an exact sphere (0.2 mm at 2 cm voxels) and on a synthetic room (a few mm against the true walls).
+- A capture whose passes disagree (tracking drift) gets a warning with the size of the disagreement.
+
+### Fixes
+
+- A second copy of Spectra no longer shares the first one's port on Windows. It gets its own.
+
+### Tests
+
+78 passing: 54 capture and app (5 new: Stray import against ground truth, odometry formats, missing depth, surface
+nets, the port fix), 24 workspace.
+
 ## 0.5.0 (2026-11-30)
 
 Spectra now installs with one installer and keeps itself up to date.

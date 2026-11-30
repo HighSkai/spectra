@@ -1,7 +1,7 @@
 {
   "name": "spectra-viewer",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.5.1",
   "type": "module",
   "description": "Spectra viewer: the 3D workspace for viewing Gaussian splats and measuring LiDAR scans",
   "scripts": {
