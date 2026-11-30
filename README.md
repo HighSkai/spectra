@@ -487,13 +487,6 @@ npm --prefix viewer test
   one spot; a slow loop around the room drifts less.
 - **3d Scanner App's real export.** Its reader follows that app's documented "All Data" layout and was tested on
   synthetic exports in both matrix layouts and both axis conventions.
-- **Updating from GitHub.** The real installer and updater were tested end to end against a local release feed:
-  - install
-  - automatic check and delta download
-  - restart to update, and install on close (from the window and from File → Exit)
-  - reinstall and uninstall
-
-  The first update from GitHub itself will be the release after 0.5.0.
 - **Other systems.** Only Windows has been tried. The Python and web code is portable, but the setup scripts and the
   native window are Windows-first.
 
