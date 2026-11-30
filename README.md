@@ -3,12 +3,12 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/release-v0.5.1-31a8ff?labelColor=2b2b2b" alt="Release v0.5.1">
+  <img src="https://img.shields.io/badge/release-v0.5.2-31a8ff?labelColor=2b2b2b" alt="Release v0.5.2">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-31a8ff?labelColor=2b2b2b" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/python-3.11+-31a8ff?labelColor=2b2b2b" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/viewer-three.js%20%2B%20Spark-31a8ff?labelColor=2b2b2b" alt="three.js and Spark">
   <img src="https://img.shields.io/badge/training-gsplat-31a8ff?labelColor=2b2b2b" alt="gsplat">
-  <img src="https://img.shields.io/badge/tests-78%20passing-2d9d78?labelColor=2b2b2b" alt="78 tests passing">
+  <img src="https://img.shields.io/badge/tests-79%20passing-2d9d78?labelColor=2b2b2b" alt="79 tests passing">
   <img src="https://img.shields.io/badge/runs-100%25%20local-2d9d78?labelColor=2b2b2b" alt="Runs entirely on your computer">
 </p>
 
@@ -87,6 +87,12 @@ that shows the cursor position.
 - **A mesh from the LiDAR depth** when the export has none, as with Stray Scanner.
   - Every depth map is fused into one surface on 1.5 cm voxels, averaging hundreds of readings per point.
   - Surface nets then extract smooth, even triangles to measure on.
+- **Drift correction.** A phone's tracking drifts: coming back to a wall half a minute later, it may place it a few
+  centimetres off, and the wall comes out twice.
+  - Spectra matches each moment's LiDAR depth against surfaces seen earlier, then solves for one smooth correction
+    over the whole scan, a small shift and turn per moment (a pose graph).
+  - The mesh and the training photos both use the corrected poses.
+  - On two real scans, frames far apart in time went from disagreeing by 44-52 mm to 11-12 mm.
 - **Phone poses, checked.**
   - The splat is trained directly on the phone's metric poses, in the mesh's frame. There's no COLMAP step and no
     scale guess.
@@ -463,7 +469,7 @@ docs/            decisions, logo, banner and screenshots
 
 | Suite | Tests | Covers |
 |---|---|---|
-| Capture and app (`capture/`, pytest) | 54 | Stray Scanner import (video, odometry, a mesh built from depth, checked against the true room and camera path), surface extraction on an exact sphere, posed import, matrix layouts, axis detection, registration and camera positions against ground truth, zip safety, the COLMAP model, the Windows build fixes for gsplat and pycolmap, the app server's access control, projects, jobs and measurements, the updater (check, download, restart, install on close, automatic checks), the installed app's file layout, plus the 0.3 pipeline tests |
+| Capture and app (`capture/`, pytest) | 55 | drift correction against injected drift, Stray Scanner import (video, odometry, a mesh built from depth, checked against the true room and camera path), surface extraction on an exact sphere, posed import, matrix layouts, axis detection, registration and camera positions against ground truth, zip safety, the COLMAP model, the Windows build fixes for gsplat and pycolmap, the app server's access control, projects, jobs and measurements, the updater (check, download, restart, install on close, automatic checks), the installed app's file layout, plus the 0.3 pipeline tests |
 | Workspace (`viewer/`, vitest) | 24 | units and parsing, plane fitting, plane intersections, areas, every measurement type, calibration, CSV export, snapping on a noisy scan, the section box, walk physics |
 
 ```powershell
@@ -482,9 +488,9 @@ npm --prefix viewer test
   - **Mesh:** 620,000-730,000 triangles, built from 880-1,000 depth maps.
   - **Training:** a quick 7,000-step splat in 7 minutes. It landed on the mesh with an identity transform.
 
-  The phone's tracking drifted by 4-8 cm between passes over the same walls, so some walls came out doubled. Spectra
-  now warns when a scan drifted like this; correcting it is on the roadmap. Those scans were quick and handheld from
-  one spot; a slow loop around the room drifts less.
+  The phone's tracking drifted by 4-8 cm between passes over the same walls, so some walls came out doubled. Drift
+  correction (0.5.2) brings frames far apart in time from 44-52 mm of disagreement down to 11-12 mm, and the doubled
+  walls come out single. Those scans were quick and handheld from one spot; a slow loop around the room drifts less.
 - **3d Scanner App's real export.** Its reader follows that app's documented "All Data" layout and was tested on
   synthetic exports in both matrix layouts and both axis conventions.
 - **Other systems.** Only Windows has been tried. The Python and web code is portable, but the setup scripts and the
@@ -496,7 +502,8 @@ npm --prefix viewer test
 - [x] Posed iPhone import, splat training on phone poses, measuring with plane-fit snapping and calibration
 - [x] GPU training verified on Windows 11 (RTX 5060, CUDA 13.5), installed by one script
 - [x] Real iPhone scans end to end with Stray Scanner (import, mesh from depth, training)
-- [ ] Correct the phone's tracking drift before fusing (re-align each frame to the scan), then compare with a tape
+- [x] Correct the phone's tracking drift before building the mesh
+- [ ] Compare measurements on a real scan with a tape
 - [ ] Measure directly on the splat where the mesh has holes (glass, mirrors)
 - [ ] Orthographic views and a printable floor plan export (PDF / DXF)
 - [x] Installer with automatic updates (no Python or Node needed)

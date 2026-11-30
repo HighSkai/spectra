@@ -34,6 +34,7 @@ The main library and design choices, and what they were weighed against.
 |---|---|---|
 | Recommended capture app | **Stray Scanner** | Free and open source, and it saves exactly what the splat needs: video, LiDAR depth with confidence, and ARKit poses and intrinsics per frame (vs 3d Scanner App, whose exports are now partly behind a subscription) |
 | Video decoding | **PyAV** | FFmpeg's decoders inside Python, LGPL, about 40 MB. It decodes a minute of 1920 x 1440 HEVC in about 6 s (vs OpenCV: much larger for one feature; vs a system ffmpeg.exe: one more thing to install or ship) |
+| Drift correction | **Translation + turn per keyframe, one sparse least-squares solve** (scipy) over point-to-plane matches to surfaces seen 2+ s earlier | Solving all keyframes together can't cascade: an earlier version that aligned frame by frame carried each error forward and made 4 cm of drift into 17 cm. Point-to-plane rows constrain only what a surface pins down. No SLAM library needed (vs a full bundle adjustment or a SLAM package: heavy for what ARKit's own tracking already gets mostly right) |
 | Mesh from depth | **Own TSDF fusion + surface nets** in numpy | No library needed. An exact SDF sphere comes out to 0.2 mm at 2 cm voxels, and a synthetic room to a few mm (vs Open3D: no build for Python 3.15 and several hundred MB; vs marching cubes from scikit-image: a dependency for one function, with thinner triangles) |
 
 ## Kept from earlier versions

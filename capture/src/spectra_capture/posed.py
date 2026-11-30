@@ -613,8 +613,34 @@ def fuse_depth_mesh(paths: ScenePaths, frames: list[PosedFrame], flip: np.ndarra
     return out, info
 
 
+def correct_tracking_drift(depth_frames: list[PosedFrame], photo_frames: list[PosedFrame], flip: np.ndarray,
+                           depth_scale: float) -> dict:
+    """Re-align the frames over time (drift.py) and apply the corrections to every frame, photos included."""
+    from .drift import correct_drift
+
+    usable = [f for f in depth_frames if f.depth is not None]
+
+    def view(i: int):
+        f = usable[i]
+        d = load_depth(f, depth_scale)
+        if d is None or not (d > 0).any():
+            return None
+        return d, depth_intrinsics(f.K, f.width, f.height, d.shape[1], d.shape[0]), f.c2w @ flip
+
+    corrections, info = correct_drift(view, len(usable))
+    by_name = {f.name: M for f, M in zip(usable, corrections)}
+    order = [f.name for f in usable]
+    for f in {id(f): f for f in [*depth_frames, *photo_frames]}.values():
+        M = by_name.get(f.name)
+        if M is None and order:  # a photo without depth: the nearest corrected frame in time
+            M = corrections[min(range(len(order)), key=lambda k: abs(_index(Path(order[k])) - _index(Path(f.name))))]
+        if M is not None:
+            f.c2w = M @ f.c2w  # corrections act in the world frame, so this holds for either axis convention
+    return info
+
+
 def import_capture(paths: ScenePaths, source: Path | None, mesh: Path | None = None, *,
-                   max_frames: int = 600, up: str = "auto", units: str = "auto") -> dict:
+                   max_frames: int = 600, up: str = "auto", units: str = "auto", correct_drift: bool = True) -> dict:
     from . import meshprep
 
     if source is not None:
@@ -673,7 +699,11 @@ def import_capture(paths: ScenePaths, source: Path | None, mesh: Path | None = N
     cap.notes += sub.notes
 
     fused = None
+    drift_info = None
     if mesh is None:
+        if correct_drift:
+            log.step("Correcting the phone's tracking drift")
+            drift_info = correct_tracking_drift(all_depth, cap.frames, flip, cap.depth_scale)
         log.step("Building the LiDAR mesh from the depth maps")
         mesh, fused = fuse_depth_mesh(paths, all_depth, flip, cap.depth_scale)
         up, units = ("+y" if up == "auto" else up), ("m" if units == "auto" else units)
@@ -700,12 +730,16 @@ def import_capture(paths: ScenePaths, source: Path | None, mesh: Path | None = N
     log.step("Registering the photos to the mesh")
     world_from_capture, reg = register(pts, mesh_pts, mesh_normals, info.transform)
     cap.notes += reg["notes"]
-    if fused is not None and reg["rmse_m"] > 0.01:
-        # The mesh was built from these same readings, so a large residual means passes over the same
-        # surface disagree: the phone's tracking drifted between them, and walls come out doubled.
+    passes = (drift_info or {}).get("passes_after_mm")
+    if passes is not None and passes > 8:  # a good correction leaves 2-3 mm (median of matched surfaces)
+        cap.notes.append(f"even after correcting the phone's tracking drift, surfaces seen on different passes disagree "
+                         f"by about {passes / 10:.1f} cm, so measurements may be off by that much. Scan slower, standing "
+                         "up, and walk one loop around the room")
+    elif fused is not None and drift_info is None and reg["rmse_m"] > 0.015:
+        # mesh built from the same readings with the poses as recorded: a large residual means the passes disagree
         cap.notes.append(f"LiDAR readings from different moments of the scan disagree by about "
                          f"{reg['rmse_m'] * 200:.0f} cm (the phone's tracking drifted), so measurements may be off "
-                         "by that much. Scan slower, standing up, and walk one loop around the room")
+                         "by that much. Import again without --keep-poses to correct it")
     (log.ok if reg["fitness"] >= 0.6 else log.warn)(
         f"{reg['method']}: {reg['fitness']:.0%} of LiDAR points within 3 cm of the mesh surface "
         f"(rms {reg['rmse_m'] * 1000:.1f} mm)")
@@ -719,6 +753,7 @@ def import_capture(paths: ScenePaths, source: Path | None, mesh: Path | None = N
                            for kk, vv in v.items()} for k, v in scores.items()},
         "registration": {k: v for k, v in reg.items() if k != "notes"},
         "world_from_capture": world_from_capture.to_json(), "points": int(len(pts)), "mesh_fused": fused,
+        "drift": drift_info,
         "notes": cap.notes, "dataset": str(paths.posed),
     }
     paths.posed_summary.write_text(json.dumps(summary, indent=2, default=float), encoding="utf-8")

@@ -141,6 +141,13 @@ where it was. Then it:
    - Surface nets then extract the surface: smooth, evenly sized triangles that plane fitting works well on.
    - The result is `raw/lidar-fused.ply`, in the photos' own frame.
 
+   Before fusing, the phone's tracking drift is corrected (`drift.py`):
+   - Each keyframe's LiDAR points are matched, point-to-plane, to surfaces seen at least 2 seconds earlier.
+   - One sparse least-squares problem gives a smooth shift and turn per keyframe. Each match constrains only along
+     its surface normal, and neighbouring keyframes are tied together.
+   - The corrections are applied to every frame, the photos included.
+   - `--keep-poses` skips this.
+
    Either way the mesh is then brought into the world frame, as `mesh` does.
 4. **Picks frames**: sharp ones that each add a viewpoint (at least 4 cm or 4 degrees from the last), at most 600.
 5. **Builds a LiDAR point cloud** (high-confidence depth, 1.5 cm voxels, coloured from the photos) to start the splat.
@@ -304,8 +311,10 @@ are in each layout:
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-The 54 tests cover:
+The 55 tests cover:
 
+- drift correction: a synthetic scan with drift injected (6 cm and 1 degree by the end) gets its cameras back to
+  within 1.5 cm (median)
 - Stray Scanner import from a synthetic export (video, depth, odometry): the mesh built from depth lies within a few mm
   of the true room, cameras land within 5 mm; old and new `odometry.csv` layouts; surface nets on an exact sphere
   (sub-millimetre, watertight, normals outward)

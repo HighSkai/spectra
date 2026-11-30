@@ -134,3 +134,36 @@ def test_surface_nets_on_a_sphere():
     g.weight.reshape(g.shape)[: g.shape[0] // 2] = 0
     half = g.extract()
     assert 0 < len(half.faces) < 0.6 * len(m.faces) and half.vertices[:, 0].min() > -0.05
+
+
+def test_drift_correction_puts_drifted_cameras_back(tmp_path):
+    from spectra_capture.drift import _rot
+
+    frames = 60
+    synth.make_posed_export(tmp_path / "src", frames=frames, size=(160, 120))
+    truth = {}
+    for m in sorted((tmp_path / "src").glob("frame_*.json")):  # drift growing to 6 cm and 1 degree of heading
+        d = json.loads(m.read_text(encoding="utf-8"))
+        n = int(m.stem.split("_")[1])
+        f = n / (frames - 1)
+        D = np.eye(4)
+        D[:3, :3] = _rot(np.array([0, np.radians(1.0) * f, 0]))
+        D[:3, 3] = np.array([0.05, 0.01, -0.035]) * f
+        c2w = np.array(d["cameraPoseARFrame"]).reshape(4, 4)
+        truth[n] = c2w[:3, 3].copy()
+        d["cameraPoseARFrame"] = (D @ c2w).ravel().tolist()
+        m.write_text(json.dumps(d), encoding="utf-8")
+    make_stray_export(tmp_path / "src", tmp_path / "scan")
+    cap = stray.read_stray(tmp_path / "scan", tmp_path / "frames")
+
+    def error():
+        return np.array([np.linalg.norm(f.c2w[:3, 3] - truth[int(f.name)]) for f in cap.depth_frames])
+
+    before = error()
+    info = posed.correct_tracking_drift(cap.depth_frames, cap.frames, posed.AXES["opencv"], 0.001)
+    after = error()
+    assert np.median(before) > 0.04 and before.max() > 0.1
+    assert np.median(after) < 0.015 and after.max() < 0.03, (np.median(after), after.max(), info)
+    assert info["max_turn_deg"] > 0.5
+    photo = {f.name: f for f in cap.frames}  # the photos got the same corrections as the depth frames
+    assert all(np.allclose(photo[f.name].c2w, f.c2w) for f in cap.depth_frames if f.name in photo)

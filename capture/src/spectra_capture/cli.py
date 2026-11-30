@@ -59,7 +59,7 @@ def cmd_import(args, paths: ScenePaths) -> None:
     from .posed import import_capture
 
     import_capture(paths, Path(args.input) if args.input else None, Path(args.mesh) if args.mesh else None,
-                   max_frames=args.max_frames, up=args.up, units=args.units)
+                   max_frames=args.max_frames, up=args.up, units=args.units, correct_drift=not args.keep_poses)
 
 
 def cmd_demo_capture(args, paths: ScenePaths) -> None:
@@ -247,6 +247,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--max-frames", type=int, default=600)
     sp.add_argument("--up", default="auto", help="mesh up axis: auto, +y, -y, +z, -z, +x, -x")
     sp.add_argument("--units", default="auto", help="mesh units: auto, m, cm, mm, in, ft")
+    sp.add_argument("--keep-poses", action="store_true",
+                    help="use the phone's poses as recorded (no drift correction when building the mesh)")
     sp.set_defaults(func=cmd_import)
 
     sp = scene_cmd("demo-capture", "write a synthetic phone export of the demo house (for trying import)")

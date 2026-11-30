@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.2 (2026-11-30)
+
+**Drift correction.** A phone's tracking drifts during a scan. Back at a wall it saw half a minute earlier, it may place
+it a few centimetres off, and the wall came out twice in the mesh. Spectra now corrects that before building the
+mesh.
+
+- Each moment's LiDAR depth is matched to surfaces seen at least 2 seconds earlier.
+- One least-squares solve over the whole scan then gives a smooth correction: a small shift and turn per moment.
+  Each surface only constrains the direction it faces, and the start of the scan is the reference.
+- The corrected poses are used for the mesh and for the photos the splat is trained on.
+- On two real iPhone scans, frames far apart in time went from disagreeing by 44-52 mm to 11-12 mm (nearby frames:
+  7-10 mm to 4-6 mm). Doubled walls come out single.
+- On a synthetic scan with drift added (6 cm and 1 degree by the end), the cameras come back to within about 1 cm.
+- It adds about 30 s to an import. `spectra-capture import --keep-poses` skips it.
+
+79 tests passing: 55 capture and app, 24 workspace.
+
 ## 0.5.1 (2026-11-30)
 
 Spectra now reads **Stray Scanner** exports, a free iPhone app, and builds the LiDAR mesh from the depth, so a scan
