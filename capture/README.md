@@ -143,9 +143,13 @@ where it was. Then it:
 
    Before fusing, the phone's tracking drift is corrected (`drift.py`):
    - Each keyframe's LiDAR points are matched, point-to-plane, to surfaces seen at least 2 seconds earlier.
-   - One sparse least-squares problem gives a smooth shift and turn per keyframe. Each match constrains only along
-     its surface normal, and neighbouring keyframes are tied together.
-   - The corrections are applied to every frame, the photos included.
+   - One sparse least-squares problem gives a smooth shift, and a turn about the vertical, per keyframe. Tilt isn't
+     corrected: ARKit keeps gravity, so it doesn't drift. Each match constrains only along its surface normal, and
+     neighbouring keyframes are tied together.
+   - Only the mesh uses the corrections. The photos keep the phone's poses for training.
+     - They're what the photos agree with.
+     - Part of the depth disagreement is the LiDAR's own distance error, not drift.
+     - On a real scan, training on depth-corrected poses fell apart more often.
    - `--keep-poses` skips this.
 
    Either way the mesh is then brought into the world frame, as `mesh` does.
@@ -311,8 +315,10 @@ are in each layout:
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-The 55 tests cover:
+The 58 tests cover:
 
+- training: the whole retry loop with a stand-in trainer (out of GPU memory on full-size photos, then half size),
+  stopping when most Gaussians fade out
 - drift correction: a synthetic scan with drift injected (6 cm and 1 degree by the end) gets its cameras back to
   within 1.5 cm (median)
 - Stray Scanner import from a synthetic export (video, depth, odometry): the mesh built from depth lies within a few mm

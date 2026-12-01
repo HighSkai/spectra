@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.5.3 (2026-12-01)
+
+Fixes training that fell apart and then ran out of GPU memory on a real scan.
+
+### The cause
+
+On a fast, blurry real scan, the full training preset can fall apart. The splat's Gaussians fade out more and more:
+57,000 at step 1,900, all 1.2 million by step 5,800. The trainer keeps adding large new ones until it runs out of
+the GPU's 8 GB.
+
+It happens by chance:
+- 3 of 5 runs of the same scan fell apart.
+- Two of those trained on datasets identical up to where the room sits in space.
+- 0.5.2's drift correction of the photo poses made it more likely: the photos agree with the phone's own poses, not
+  with poses moved to make the depth agree.
+- The quick preset never fell apart.
+
+### Fixes
+
+- **Training that falls apart is caught.** Once more than 20% of the Gaussians fade out, five checks in a row, from
+  step 2,500, training stops. Healthy runs stay under 5%. It then finishes with the quick preset, instead of
+  crashing much later.
+- Drift correction is for the mesh only. The splat trains on the phone's own poses again.
+- Drift correction turns frames only about the vertical. Tilt can't drift (the phone keeps gravity), and letting it
+  vary fitted depth noise with up to 4 degrees of invented tilt.
+- If the GPU runs out of memory, training restarts on half-size photos, then with the lighter `6gb` preset.
+  - `spectra-capture train --data-factor 2` trains on half-size photos directly.
+  - The smaller copies are written as `posed/images_2`, which gsplat needs; a re-import removes old ones.
+
+To fix a project that failed: click **Re-run** next to **Import capture** in its Process panel. That re-imports the
+scan and trains again.
+
+82 tests passing: 58 capture and app, 24 workspace.
+
 ## 0.5.2 (2026-11-30)
 
 **Drift correction.** A phone's tracking drifts during a scan. Back at a wall it saw half a minute earlier, it may place

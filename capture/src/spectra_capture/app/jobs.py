@@ -20,6 +20,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from ..runtime import step_command
+from ..tools import kill_tree
 from .projects import PIPELINES, Project
 
 _PCT = re.compile(r"(\d{1,3})%\|")
@@ -70,18 +71,6 @@ class Job:
         if since is not None:
             out["lines"] = [{"n": n, "text": t} for n, t in list(self.lines) if n > since][-2000:]
         return out
-
-
-def kill_tree(proc: subprocess.Popen) -> None:
-    if proc.poll() is not None:
-        return
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
-    else:
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
 
 
 class JobRunner:

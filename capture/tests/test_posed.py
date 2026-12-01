@@ -149,3 +149,82 @@ def test_gsplat_instantiation_fix():
     assert "void f(const at::Tensor v_means2d)" in out  # outside the macro: untouched
     assert "const at::optional<at::Tensor> v_means2d_abs" in out and "    at::Tensor v_densify" in out
     assert patch_gsplat_instantiations(out, _GSPLAT_INSTANTIATIONS["RasterizeToPixels2DGSBwd.cu"])[1] == 0
+
+
+def test_training_falls_back_when_the_gpu_runs_out_of_memory(tmp_path):
+    import sys
+
+    from spectra_capture.train import attempts, run_trainer
+
+    plan = attempts("8gb", 1, 1600, None, None)
+    assert [(a["preset"], a["factor"]) for a in plan] == [("8gb", 1), ("8gb", 2), ("6gb", 2)]
+    assert [(a["preset"], a["factor"]) for a in attempts("8gb", 1, 384, None, None)] == [("8gb", 1), ("6gb", 1)]
+    assert len(attempts("quick", 1, 384, None, None)) == 1
+    # the trainer's output passes through, and a CUDA out-of-memory error is recognised
+    oom = [sys.executable, "-c", "import sys; print('step 1'); "
+           "sys.exit('torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.86 GiB')"]
+    assert run_trainer(oom, tmp_path, None) == (1, True)
+    assert run_trainer([sys.executable, "-c", "print('done')"], tmp_path, None) == (0, False)
+
+
+def test_training_stops_when_it_falls_apart(tmp_path):
+    import sys
+
+    import pytest as _pytest
+
+    from spectra_capture.train import Collapsed, run_trainer
+
+    lines = "".join(f"Step {s}: Relocated {r} GSs.\nStep {s}: Added 0 GSs. Now having 1000 GSs.\n"
+                    for s, r in ((2900, 900), (3000, 20), (3100, 600), (3200, 650), (3300, 700), (3400, 800),
+                                 (3500, 900), (3600, 950)))
+    script = f"import sys, time; sys.stdout.write({lines!r}); sys.stdout.flush(); time.sleep(30)"
+    with _pytest.raises(Collapsed, match="step 3500"):
+        run_trainer([sys.executable, "-c", script], tmp_path, None)
+    healthy = "".join(f"Step {s}: Relocated 30 GSs.\nNow having 1000 GSs.\n" for s in range(3000, 4000, 100))
+    assert run_trainer([sys.executable, "-c", f"print({healthy!r})"], tmp_path, None) == (0, False)
+
+
+FAKE_TRAINER = """
+import sys
+from pathlib import Path
+args = sys.argv[1:]
+if "--help" in args:
+    print("--data-dir --data-factor --result-dir --max-steps --strategy.cap-max --sh-degree --save-ply --ply-steps "
+          "--save-steps --eval-steps --test-every --packed --disable-video --disable-viewer --no-normalize-world-space")
+    sys.exit(0)
+opt = lambda k: args[args.index(k) + 1]
+data, factor = Path(opt("--data_dir")), int(opt("--data_factor"))
+if factor == 1:
+    print("torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.86 GiB")
+    sys.exit(1)
+assert (data / f"images_{factor}").is_dir(), "gsplat needs the smaller photos to exist"
+ply = Path(opt("--result_dir")) / "ply" / ("point_cloud_" + opt("--max_steps") + ".ply")
+ply.parent.mkdir(parents=True, exist_ok=True)
+ply.write_bytes(b"ply")
+"""
+
+
+def test_training_retries_with_half_size_photos(tmp_path):
+    """The whole retry loop, with a stand-in trainer that runs out of memory on full-size photos."""
+    import sys
+
+    from PIL import Image
+
+    from pathlib import Path
+
+    from spectra_capture.train import train
+
+    gsplat = tmp_path / "gsplat"
+    (gsplat / "examples").mkdir(parents=True)
+    (gsplat / "examples" / "simple_trainer.py").write_text(FAKE_TRAINER, encoding="utf-8")
+    paths = ScenePaths(tmp_path / "scene")
+    (paths.posed_sparse).mkdir(parents=True)
+    (paths.posed_sparse / "images.bin").write_bytes(b"")
+    paths.posed_images.mkdir(parents=True)
+    for k in range(3):
+        Image.new("RGB", (1600, 1200), (k * 60, 90, 120)).save(paths.posed_images / f"{k + 1:05d}.jpg")
+    out = train(paths, preset="8gb", python=Path(sys.executable), gsplat_dir=gsplat, max_steps=10)
+    assert out == paths.train_splat and out.read_bytes() == b"ply"
+    half = sorted((paths.posed / "images_2").glob("*.png"))
+    assert len(half) == 3 and Image.open(half[0]).size == (800, 600)
+    assert '"2"' in (paths.train / "command.json").read_text(encoding="utf-8")  # the attempt that worked

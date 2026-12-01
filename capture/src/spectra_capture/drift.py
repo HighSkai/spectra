@@ -5,8 +5,13 @@ it saw half a minute earlier, it may place it several centimetres away from wher
 scans: frames under 3 s apart agree on depth to about 1 cm, frames 10-30 s apart by 3-10 cm).
 Fusing both passes then gives that wall twice, a few centimetres apart.
 
-The drift is estimated as a smooth correction over the scan (a small shift d and turn w per
-keyframe, the turn about the camera), solved for all keyframes at once, as a pose graph would:
+What can drift is what the phone can't measure directly: its position and its heading (the turn
+about the vertical). Its tilt can't, because ARKit keeps the world frame aligned with gravity using
+the accelerometer. So the correction per keyframe is a shift d and a heading turn about the camera,
+nothing else; letting tilt vary too fits depth noise, and the photos then disagree with each other
+(on one real scan, 2 degrees of invented tilt made the splat training collapse).
+
+All keyframes are solved at once, as a pose graph would:
 
 * Each keyframe's LiDAR points are matched to points of keyframes a few seconds older or more,
   point-to-plane: a match says "at these two moments the same surface was this far apart, along
@@ -28,7 +33,8 @@ from scipy.spatial import cKDTree
 
 from . import log
 
-LEVER = 2.0  # m: turns are solved as (turn x LEVER), so shifts and turns are on a similar scale
+LEVER = 2.0  # m: heading turns are solved as (turn x LEVER), so shifts and turns are on a similar scale
+UP = np.array([0.0, 1.0, 0.0])  # ARKit's world up (+Y, gravity-aligned)
 
 
 def _rot(w: np.ndarray) -> np.ndarray:
@@ -69,12 +75,11 @@ def depth_points(depth: np.ndarray, intrinsics, c2w: np.ndarray, stride: int = 4
     return p @ R.T + t, n @ R.T
 
 
-def _apply(pts, nrm, kf, centres, x):
-    """Points and normals moved by each keyframe's current correction."""
-    d, w = x[:, :3], x[:, 3:] / LEVER
-    R = _rot(w)[kf]
+def _apply(pts, nrm, kf, centres, x, up):
+    """Points and normals moved by each keyframe's current correction (shift + heading turn about the camera)."""
+    R = _rot(np.outer(x[:, 3] / LEVER, up) if up is not None else np.zeros((len(x), 3)))[kf]
     c = centres[kf]
-    p = c + d[kf] + np.einsum("nij,nj->ni", R, pts - c)
+    p = c + x[kf, :3] + np.einsum("nij,nj->ni", R, pts - c)
     n = np.einsum("nij,nj->ni", R, nrm)
     return p, n
 
@@ -110,11 +115,13 @@ def _matches(moved, mnrm, kf, min_age: int, thr: float, per_frame: int, rng):
 
 def correct_drift(views, count: int, *, max_keyframes: int = 400, min_age: int | None = None,
                   smooth: float = 2.0, per_frame: int = 300, rounds=(0.15, 0.10, 0.07, 0.05, 0.04, 0.03, 0.03),
-                  rotation: bool = True, seed: int = 0) -> tuple[list[np.ndarray], dict]:
+                  up: np.ndarray | None = UP, seed: int = 0) -> tuple[list[np.ndarray], dict]:
     """Corrections for frames 0..count-1 (in time order), as 4x4 transforms M: corrected c2w = M @ c2w.
 
     `views(i)` returns (depth in metres, (fx, fy, cx, cy) of the depth map, c2w with OpenCV axes) or None.
+    `up` is the world's up direction (heading turns are about it); None corrects position only.
     """
+    up = None if up is None else np.asarray(up, dtype=np.float64) / np.linalg.norm(up)
     gap = max(1, int(np.ceil(count / max_keyframes)))
     keys = list(range(0, count, gap))
     K = len(keys)
@@ -141,9 +148,9 @@ def correct_drift(views, count: int, *, max_keyframes: int = 400, min_age: int |
         kf.append(np.full(len(p), n))
     identity = [np.eye(4) for _ in range(count)]
     if not pts or K <= min_age:
-        return identity, {"keyframes": K, "matches": 0, "max_correction_m": 0.0}
+        return identity, {"keyframes": K, "matches": 0, "max_correction_m": 0.0, "max_turn_deg": 0.0}
     pts, nrm, kf = np.concatenate(pts), np.concatenate(nrm), np.concatenate(kf)
-    dof = 6 if rotation else 3
+    dof = 4 if up is not None else 3
 
     # fixed rows: smoothness between neighbouring keyframes, a weak pull to no correction, the start fixed
     ar = np.arange(K - 1)
@@ -155,10 +162,10 @@ def correct_drift(views, count: int, *, max_keyframes: int = 400, min_age: int |
     fixed = sp.vstack([S, P, Z]).tocsr()
 
     rng = np.random.default_rng(seed)
-    x = np.zeros((K, 6))
+    x = np.zeros((K, 4))  # shift (m) and heading turn x LEVER
     used = 0
     for r_i, thr in enumerate(rounds):
-        moved, mnrm = _apply(pts, nrm, kf, centres, x)
+        moved, mnrm = _apply(pts, nrm, kf, centres, x, up)
         m = _matches(moved, mnrm, kf, min_age, thr, per_frame, rng)
         print(f"    correcting drift {50 + int(50 * (r_i + 1) / len(rounds)):3d}%|", flush=True)
         if m is None or len(m[0]) < 100:
@@ -170,12 +177,12 @@ def correct_drift(views, count: int, *, max_keyframes: int = 400, min_age: int |
         r = np.einsum("ij,ij->i", moved[a] - moved[b], n)
         w = 1.0 / np.maximum(np.abs(r), 0.004)  # robust: matches that still disagree a lot count less
         w = np.sqrt(w / w.mean())
-        ci, cj = centres[i] + x[i, :3], centres[j] + x[j, :3]
         blocks = [n, -n]
         cols = [dof * i[:, None] + np.arange(3), dof * j[:, None] + np.arange(3)]
-        if rotation:
-            blocks += [np.cross(moved[a] - ci, n) / LEVER, -np.cross(moved[b] - cj, n) / LEVER]
-            cols += [dof * i[:, None] + 3 + np.arange(3), dof * j[:, None] + 3 + np.arange(3)]
+        if up is not None:
+            ci, cj = centres[i] + x[i, :3], centres[j] + x[j, :3]
+            blocks += [(np.cross(moved[a] - ci, n) @ up / LEVER)[:, None], -(np.cross(moved[b] - cj, n) @ up / LEVER)[:, None]]
+            cols += [(dof * i + 3)[:, None], (dof * j + 3)[:, None]]
         vals = np.concatenate(blocks, 1) * w[:, None]
         cc = np.concatenate(cols, 1)
         e = np.repeat(np.arange(len(a)), cc.shape[1])
@@ -188,33 +195,33 @@ def correct_drift(views, count: int, *, max_keyframes: int = 400, min_age: int |
     kx = np.array(keys, dtype=float)
     out = []
     for f in range(count):
-        xi = np.array([np.interp(f, kx, x[:, c]) for c in range(6)])
+        xi = np.array([np.interp(f, kx, x[:, c]) for c in range(4)])
         k = min(int(np.searchsorted(kx, f, side="right")) - 1, K - 1)
         c = centres[k]
-        R = _rot(xi[3:] / LEVER)
+        R = _rot(up * xi[3] / LEVER) if up is not None else np.eye(3)
         M = np.eye(4)
         M[:3, :3] = R
         M[:3, 3] = c + xi[:3] - R @ c   # turn about the camera, then shift
         out.append(M)
     shift = np.linalg.norm(x[:, :3], axis=1)
-    turn = np.degrees(np.linalg.norm(x[:, 3:], axis=1) / LEVER)
+    turn = np.degrees(np.abs(x[:, 3]) / LEVER)
     stats = {"keyframes": K, "matches": int(used), "min_age_keyframes": min_age,
              "max_correction_m": round(float(shift.max()), 4), "median_correction_m": round(float(np.median(shift)), 4),
              "max_turn_deg": round(float(turn.max()), 2)}
     if used:
         # How far apart the passes are along the matched surfaces, before and after (the same surface pairs,
         # matched again at a generous distance so that "before" isn't limited by the final tight threshold)
-        moved, mnrm = _apply(pts, nrm, kf, centres, x)
+        moved, mnrm = _apply(pts, nrm, kf, centres, x, up)
         m = _matches(moved, mnrm, kf, min_age, 0.05, per_frame, np.random.default_rng(seed + 1))
         if m is not None and len(m[0]) >= 100:
             a, b = m
             after = np.abs(np.einsum("ij,ij->i", moved[a] - moved[b], mnrm[b]))
-            raw, rnrm = _apply(pts, nrm, kf, centres, np.zeros_like(x))
+            raw, rnrm = _apply(pts, nrm, kf, centres, np.zeros_like(x), up)
             before = np.abs(np.einsum("ij,ij->i", raw[a] - raw[b], rnrm[b]))
             stats["passes_before_mm"] = round(float(np.median(before)) * 1000, 1)
             stats["passes_after_mm"] = round(float(np.median(after)) * 1000, 1)
     log.info(f"drift over the scan: up to {stats['max_correction_m'] * 100:.1f} cm and {stats['max_turn_deg']:.1f} deg "
-             f"(median {stats['median_correction_m'] * 100:.1f} cm), from {used:,} matches between passes")
+             f"of heading (median {stats['median_correction_m'] * 100:.1f} cm), from {used:,} matches between passes")
     if "passes_after_mm" in stats:
         log.info(f"matched surfaces on different passes agree to {stats['passes_after_mm']:.1f} mm "
                  f"(median; {stats['passes_before_mm']:.1f} mm before correcting)")

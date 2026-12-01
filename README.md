@@ -3,12 +3,12 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/release-v0.5.2-31a8ff?labelColor=2b2b2b" alt="Release v0.5.2">
+  <img src="https://img.shields.io/badge/release-v0.5.3-31a8ff?labelColor=2b2b2b" alt="Release v0.5.3">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-31a8ff?labelColor=2b2b2b" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/python-3.11+-31a8ff?labelColor=2b2b2b" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/viewer-three.js%20%2B%20Spark-31a8ff?labelColor=2b2b2b" alt="three.js and Spark">
   <img src="https://img.shields.io/badge/training-gsplat-31a8ff?labelColor=2b2b2b" alt="gsplat">
-  <img src="https://img.shields.io/badge/tests-79%20passing-2d9d78?labelColor=2b2b2b" alt="79 tests passing">
+  <img src="https://img.shields.io/badge/tests-82%20passing-2d9d78?labelColor=2b2b2b" alt="82 tests passing">
   <img src="https://img.shields.io/badge/runs-100%25%20local-2d9d78?labelColor=2b2b2b" alt="Runs entirely on your computer">
 </p>
 
@@ -90,9 +90,15 @@ that shows the cursor position.
 - **Drift correction.** A phone's tracking drifts: coming back to a wall half a minute later, it may place it a few
   centimetres off, and the wall comes out twice.
   - Spectra matches each moment's LiDAR depth against surfaces seen earlier, then solves for one smooth correction
-    over the whole scan, a small shift and turn per moment (a pose graph).
-  - The mesh and the training photos both use the corrected poses.
-  - On two real scans, frames far apart in time went from disagreeing by 44-52 mm to 11-12 mm.
+    over the whole scan (a pose graph). Each correction is a small shift and a turn about the vertical. Tilt can't
+    drift, because the phone keeps gravity.
+  - Only the mesh uses the corrected poses. The splat trains on the phone's own poses, which are what the photos
+    agree with.
+  - On two real scans, frames far apart in time went from disagreeing by 44-52 mm to 14-16 mm.
+- **Training that copes.**
+  - If the GPU runs out of memory, training restarts on half-size photos, then with fewer Gaussians.
+  - If training starts falling apart (Gaussians fading out, which can happen by chance with a fast, blurry scan), it
+    stops early and finishes with the quick preset instead of crashing much later.
 - **Phone poses, checked.**
   - The splat is trained directly on the phone's metric poses, in the mesh's frame. There's no COLMAP step and no
     scale guess.
@@ -194,8 +200,8 @@ that shows the cursor position.
     <td><img src="docs/assets/screenshots/home.png" alt="The start screen with three recent projects"></td>
   </tr>
   <tr>
-    <td><sub><b>New project.</b> Pick the phone's export (zip or folder). The mesh is found inside it, or picked
-    separately.</sub></td>
+    <td><sub><b>New project.</b> Pick the Stray Scanner scan (zip or folder). Spectra builds the mesh from its LiDAR
+    depth, so there's nothing else to pick.</sub></td>
     <td><sub><b>Start screen.</b> Recent projects with thumbnails, the demo house and the capture guide.</sub></td>
   </tr>
 </table>
@@ -469,7 +475,7 @@ docs/            decisions, logo, banner and screenshots
 
 | Suite | Tests | Covers |
 |---|---|---|
-| Capture and app (`capture/`, pytest) | 55 | drift correction against injected drift, Stray Scanner import (video, odometry, a mesh built from depth, checked against the true room and camera path), surface extraction on an exact sphere, posed import, matrix layouts, axis detection, registration and camera positions against ground truth, zip safety, the COLMAP model, the Windows build fixes for gsplat and pycolmap, the app server's access control, projects, jobs and measurements, the updater (check, download, restart, install on close, automatic checks), the installed app's file layout, plus the 0.3 pipeline tests |
+| Capture and app (`capture/`, pytest) | 58 | training retries (out of GPU memory, falling apart), drift correction against injected drift, Stray Scanner import (video, odometry, a mesh built from depth, checked against the true room and camera path), surface extraction on an exact sphere, posed import, matrix layouts, axis detection, registration and camera positions against ground truth, zip safety, the COLMAP model, the Windows build fixes for gsplat and pycolmap, the app server's access control, projects, jobs and measurements, the updater (check, download, restart, install on close, automatic checks), the installed app's file layout, plus the 0.3 pipeline tests |
 | Workspace (`viewer/`, vitest) | 24 | units and parsing, plane fitting, plane intersections, areas, every measurement type, calibration, CSV export, snapping on a noisy scan, the section box, walk physics |
 
 ```powershell
@@ -489,8 +495,8 @@ npm --prefix viewer test
   - **Training:** a quick 7,000-step splat in 7 minutes. It landed on the mesh with an identity transform.
 
   The phone's tracking drifted by 4-8 cm between passes over the same walls, so some walls came out doubled. Drift
-  correction (0.5.2) brings frames far apart in time from 44-52 mm of disagreement down to 11-12 mm, and the doubled
-  walls come out single. Those scans were quick and handheld from one spot; a slow loop around the room drifts less.
+  correction for the mesh brings frames far apart in time from 44-52 mm of disagreement down to 14-16 mm. Those scans
+  were quick and handheld from one spot; a slow loop around the room drifts less.
 - **3d Scanner App's real export.** Its reader follows that app's documented "All Data" layout and was tested on
   synthetic exports in both matrix layouts and both axis conventions.
 - **Other systems.** Only Windows has been tried. The Python and web code is portable, but the setup scripts and the

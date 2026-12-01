@@ -50,6 +50,21 @@ def node_tool(name: str) -> list[str]:
     raise ToolError(f"'{name}' not found - run `npm install` in {CAPTURE_DIR}")
 
 
+def kill_tree(proc: subprocess.Popen) -> None:
+    """Stop a process and everything it started."""
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+    else:
+        import signal
+
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+
 def _fmt(cmd: list) -> str:
     parts = [str(c) for c in cmd]
     return subprocess.list2cmdline(parts) if IS_WINDOWS else shlex.join(parts)

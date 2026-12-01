@@ -17,13 +17,14 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 from . import log
 from .paths import ScenePaths
 from .runtime import training_home
-from .tools import IS_WINDOWS, ToolError, capture_output, run
+from .tools import IS_WINDOWS, ToolError, capture_output, kill_tree, run
 
 PRESETS: dict[str, dict] = {
     # default: whole-house capture on an 8 GB laptop GPU (roughly an hour; not yet measured)
@@ -56,16 +57,55 @@ def default_gsplat() -> Path:
     return training_home() / "third_party" / "gsplat"
 
 
+def image_long_side(data_dir: Path) -> int:
+    """Long side (px) of the training photos, 0 if there are none to look at."""
+    from PIL import Image
+
+    first = next(iter(sorted((data_dir / "images").glob("*"))), None) if (data_dir / "images").exists() else None
+    if first is None:
+        return 0
+    with Image.open(first) as im:
+        return max(im.size)
+
+
+def scaled_images(data_dir: Path, factor: int) -> Path:
+    """images_<factor>/: the photos at 1/factor size, which gsplat's --data_factor needs to exist.
+
+    Written as PNG, so gsplat uses them as they are (from JPEGs it makes cached copies of its own,
+    which it never refreshes). Rebuilt when the photos have changed since.
+    """
+    from PIL import Image
+
+    src, out = data_dir / "images", data_dir / f"images_{factor}"
+    photos = sorted(src.glob("*.jpg")) + sorted(src.glob("*.png"))
+    if out.exists():
+        have = sorted(out.glob("*.png"))
+        fresh = (len(have) == len(photos) and have
+                 and min(p.stat().st_mtime for p in have) >= max(p.stat().st_mtime for p in photos))
+        if fresh:
+            return out
+        shutil.rmtree(out)
+    out.mkdir()
+    log.info(f"photos at 1/{factor} size for training ({len(photos)})")
+    for p in photos:
+        with Image.open(p) as im:
+            im = im.convert("RGB")
+            im.resize((round(im.width / factor), round(im.height / factor)), Image.Resampling.LANCZOS).save(
+                out / (p.stem + ".png"))
+    return out
+
+
 def build_command(python: Path, trainer: Path, data_dir: Path, result_dir: Path, preset: str,
                   cap_max: int | None = None, sh_degree: int | None = None, max_steps: int | None = None,
-                  viewer: bool = False, extra: list[str] | None = None, metric: bool = False) -> list[str]:
+                  viewer: bool = False, extra: list[str] | None = None, metric: bool = False,
+                  data_factor: int = 1) -> list[str]:
     p = dict(PRESETS[preset])
     for k, v in (("cap_max", cap_max), ("sh_degree", sh_degree), ("max_steps", max_steps)):
         if v is not None:
             p[k] = v
     steps = str(p["max_steps"])
     cmd = [str(python), str(trainer), "mcmc",
-           "--data_dir", str(data_dir), "--data_factor", "1", "--result_dir", str(result_dir),
+           "--data_dir", str(data_dir), "--data_factor", str(int(data_factor)), "--result_dir", str(result_dir),
            "--max_steps", steps, "--strategy.cap-max", str(p["cap_max"]), "--sh_degree", str(p["sh_degree"]),
            "--save_ply", "--ply_steps", steps, "--save_steps", steps,
            # evaluation needs held-out frames; keep all but one for training
@@ -249,6 +289,66 @@ def msvc_cl_flags(current: str) -> str:
     return current if "Zc:preprocessor" in current else f"/Zc:preprocessor {current}".strip()
 
 
+OOM = re.compile(rb"out of memory|OutOfMemoryError", re.IGNORECASE)
+RELOCATED = re.compile(rb"Step (\d+): Relocated (\d+) GSs")
+HAVING = re.compile(rb"Now having (\d+) GSs")
+
+
+class Collapsed(Exception):
+    """Training was stopped because most Gaussians kept fading away."""
+
+
+def run_trainer(cmd: list, cwd: Path, env: dict | None, collapse_share: float = 0.2,
+                collapse_after: int = 2500, collapse_repeats: int = 5) -> tuple[int, bool]:
+    """Run the trainer with its output passed straight through; (exit code, ran out of GPU memory?).
+
+    MCMC relocates Gaussians that have faded out. A healthy run relocates under 5% at a time (on real
+    phone scans); when more than `collapse_share` of them fade, refinement after refinement, training
+    is falling apart (a fast, blurry scan can tip the full preset into it, by chance: 3 of 5 runs of
+    one scan did) and would end in running out of GPU memory much later. It is stopped and Collapsed
+    is raised.
+    """
+    log.info("$ " + subprocess.list2cmdline([str(c) for c in cmd]))
+    proc = subprocess.Popen([str(c) for c in cmd], cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    assert proc.stdout is not None
+    oom, tail, count, bad, seen = False, b"", 0, 0, set()
+    out = getattr(sys.stdout, "buffer", None)
+    while True:
+        chunk = proc.stdout.read1(65536) if hasattr(proc.stdout, "read1") else proc.stdout.read(65536)
+        if not chunk:
+            break
+        if out is not None:
+            out.write(chunk)
+            out.flush()
+        tail = (tail + chunk)[-4096:]
+        oom = oom or bool(OOM.search(tail))
+        for m in HAVING.finditer(chunk):
+            count = int(m.group(1))
+        for m in RELOCATED.finditer(tail):
+            step, moved = int(m.group(1)), int(m.group(2))
+            if step in seen:
+                continue
+            seen.add(step)
+            bad = bad + 1 if count and step >= collapse_after and moved > collapse_share * count else 0
+            if bad >= collapse_repeats:
+                kill_tree(proc)
+                proc.wait()
+                raise Collapsed(f"at step {step}, {moved:,} of {count:,} Gaussians had faded out")
+    return proc.wait(), oom
+
+
+def attempts(preset: str, factor: int, long_side: int, cap_max: int | None, sh_degree: int | None) -> list[dict]:
+    """The settings to try, in order: as asked, then lighter ones if the GPU runs out of memory."""
+    plan = [{"preset": preset, "factor": factor, "cap_max": cap_max, "sh_degree": sh_degree}]
+    f = factor
+    if long_side / (f * 2) >= 600:                       # half-size photos: a quarter of the pixels
+        f *= 2
+        plan.append({"preset": preset, "factor": f, "cap_max": cap_max, "sh_degree": sh_degree})
+    if preset != "6gb" and preset != "quick":            # fewer, simpler Gaussians
+        plan.append({"preset": "6gb", "factor": f, "cap_max": None, "sh_degree": None})
+    return plan
+
+
 def latest_ply(result_dir: Path) -> Path | None:
     plys = sorted((result_dir / "ply").glob("point_cloud_*.ply"),
                   key=lambda p: int(re.findall(r"\d+", p.stem)[-1]))
@@ -258,7 +358,7 @@ def latest_ply(result_dir: Path) -> Path | None:
 def train(paths: ScenePaths, *, preset: str = "8gb", python: Path | None = None,
           gsplat_dir: Path | None = None, cap_max: int | None = None, sh_degree: int | None = None,
           max_steps: int | None = None, viewer: bool = False, extra: list[str] | None = None,
-          source: str = "auto", dry_run: bool = False) -> Path | None:
+          source: str = "auto", dry_run: bool = False, data_factor: int | None = None) -> Path | None:
     python = python or default_python()
     gsplat_dir = gsplat_dir or default_gsplat()
     trainer = gsplat_dir / "examples" / "simple_trainer.py"
@@ -275,8 +375,8 @@ def train(paths: ScenePaths, *, preset: str = "8gb", python: Path | None = None,
     log.info(f"training data: {data_dir}" + (" (phone poses, world frame)" if metric else " (COLMAP poses)"))
 
     result_dir = paths.train_results
-    cmd = build_command(python, trainer, data_dir, result_dir, preset, cap_max, sh_degree, max_steps,
-                        viewer, extra, metric=metric)
+    long_side = image_long_side(data_dir)
+    factor = data_factor or 1
     env = dict(os.environ)
     if not dry_run:
         msvc = msvc_environment()
@@ -297,15 +397,49 @@ def train(paths: ScenePaths, *, preset: str = "8gb", python: Path | None = None,
         rc, help_text = capture_output([python, trainer, "mcmc", "--help"], env=env, timeout=600)
         if rc != 0:
             raise ToolError("the trainer failed to start:\n" + help_text[-3000:])
-        cmd = filter_supported(cmd, help_text)
         paths.train.mkdir(parents=True, exist_ok=True)
-        (paths.train / "command.json").write_text(json.dumps(cmd, indent=2), encoding="utf-8")
+    else:
+        help_text = ""
 
-    cap = cmd[cmd.index("--strategy.cap-max") + 1] if "--strategy.cap-max" in cmd else "?"
-    log.step(f"Training with gsplat MCMC (preset {preset}, up to {cap} Gaussians)")
-    run(cmd, cwd=gsplat_dir / "examples", env=env, inherit=True, dry_run=dry_run)
-    if dry_run:
-        return None
+    plan = attempts(preset, factor, long_side, cap_max, sh_degree)
+    n = 0
+    while n < len(plan):
+        a = plan[n]
+        cmd = build_command(python, trainer, data_dir, result_dir, a["preset"], a["cap_max"], a["sh_degree"],
+                            max_steps, viewer, extra, metric=metric, data_factor=a["factor"])
+        if help_text:
+            cmd = filter_supported(cmd, help_text)
+        cap = cmd[cmd.index("--strategy.cap-max") + 1] if "--strategy.cap-max" in cmd else "?"
+        size = f"{long_side // a['factor']} px photos" if long_side else "full-size photos"
+        log.step(f"Training with gsplat MCMC (preset {a['preset']}, up to {cap} Gaussians, {size})")
+        if dry_run:
+            run(cmd, dry_run=True)
+            return None
+        (paths.train / "command.json").write_text(json.dumps(cmd, indent=2), encoding="utf-8")
+        if a["factor"] > 1:
+            scaled_images(data_dir, a["factor"])
+        if (result_dir / "ply").exists():
+            shutil.rmtree(result_dir / "ply")
+        try:
+            rc, oom = run_trainer(cmd, gsplat_dir / "examples", env)
+        except Collapsed as exc:
+            if a["preset"] != "quick":
+                log.warn(f"training was falling apart ({exc}); trying the quick preset, which copes better "
+                         "with a fast or shaky scan")
+                plan[n + 1:] = [{"preset": "quick", "factor": a["factor"], "cap_max": None, "sh_degree": None}]
+                n += 1
+                continue
+            raise ToolError(f"training stopped: it was falling apart ({exc}). The photos and camera poses "
+                            "disagree - usually a fast or shaky scan. Scan again more slowly") from None
+        if rc == 0:
+            break
+        if oom and n + 1 < len(plan):
+            nxt = plan[n + 1]
+            log.warn(f"the GPU ran out of memory; trying again with {'a lighter preset' if nxt['preset'] != a['preset'] else 'half-size photos'}")
+            n += 1
+            continue
+        raise ToolError("training ran out of GPU memory even with the lightest settings - close other apps "
+                        "using the GPU, or train with --preset quick" if oom else f"training failed (exit {rc})")
     ply = latest_ply(result_dir)
     if not ply:
         raise ToolError(f"training finished but no PLY was written under {result_dir / 'ply'}")

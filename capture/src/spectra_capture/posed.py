@@ -548,8 +548,9 @@ def read_points3d_bin(path: Path) -> np.ndarray:
 def write_dataset(paths: ScenePaths, cap: PosedCapture, idx: list[int], flip: np.ndarray,
                   world_from_capture: Similarity, points: np.ndarray, colors: np.ndarray) -> list[str]:
     images_dir, sparse = paths.posed_images, paths.posed_sparse
-    if images_dir.exists():
-        shutil.rmtree(images_dir)
+    for old in [images_dir, *images_dir.parent.glob("images_*")]:  # images_2 etc.: smaller copies for training
+        if old.is_dir():
+            shutil.rmtree(old)
     images_dir.mkdir(parents=True)
     sparse.mkdir(parents=True, exist_ok=True)
     cams, imgs, names = [], [], []
@@ -613,9 +614,21 @@ def fuse_depth_mesh(paths: ScenePaths, frames: list[PosedFrame], flip: np.ndarra
     return out, info
 
 
-def correct_tracking_drift(depth_frames: list[PosedFrame], photo_frames: list[PosedFrame], flip: np.ndarray,
-                           depth_scale: float) -> dict:
-    """Re-align the frames over time (drift.py) and apply the corrections to every frame, photos included."""
+ARKIT_FORMATS = ("Stray Scanner", "3d Scanner App")  # world frame +Y up, aligned with gravity
+
+
+def correct_tracking_drift(depth_frames: list[PosedFrame], flip: np.ndarray, depth_scale: float,
+                           up: np.ndarray | None = None) -> tuple[list[PosedFrame], dict]:
+    """Copies of the depth frames re-aligned over time (drift.py), for building the mesh.
+
+    Only the mesh uses them. The photos keep the phone's own poses: those are what the photos agree
+    with (ARKit tracks the camera from the images themselves), and on a real scan, training on
+    depth-corrected poses made the splat fall apart. What the depth disagreement between passes
+    holds is partly the phone's drift and partly the LiDAR's own distance error, which moving the
+    cameras would only hide.
+    """
+    import copy
+
     from .drift import correct_drift
 
     usable = [f for f in depth_frames if f.depth is not None]
@@ -627,16 +640,13 @@ def correct_tracking_drift(depth_frames: list[PosedFrame], photo_frames: list[Po
             return None
         return d, depth_intrinsics(f.K, f.width, f.height, d.shape[1], d.shape[0]), f.c2w @ flip
 
-    corrections, info = correct_drift(view, len(usable))
-    by_name = {f.name: M for f, M in zip(usable, corrections)}
-    order = [f.name for f in usable]
-    for f in {id(f): f for f in [*depth_frames, *photo_frames]}.values():
-        M = by_name.get(f.name)
-        if M is None and order:  # a photo without depth: the nearest corrected frame in time
-            M = corrections[min(range(len(order)), key=lambda k: abs(_index(Path(order[k])) - _index(Path(f.name))))]
-        if M is not None:
-            f.c2w = M @ f.c2w  # corrections act in the world frame, so this holds for either axis convention
-    return info
+    corrections, info = correct_drift(view, len(usable), up=up)
+    out = []
+    for f, M in zip(usable, corrections):
+        g = copy.copy(f)
+        g.c2w = M @ f.c2w  # corrections act in the world frame, so this holds for either axis convention
+        out.append(g)
+    return out, info
 
 
 def import_capture(paths: ScenePaths, source: Path | None, mesh: Path | None = None, *,
@@ -702,10 +712,14 @@ def import_capture(paths: ScenePaths, source: Path | None, mesh: Path | None = N
     drift_info = None
     if mesh is None:
         if correct_drift:
-            log.step("Correcting the phone's tracking drift")
-            drift_info = correct_tracking_drift(all_depth, cap.frames, flip, cap.depth_scale)
+            log.step("Correcting the phone's tracking drift (for the mesh)")
+            # heading turns need the world's up: ARKit's is +Y; elsewhere only the position is corrected
+            fuse_frames, drift_info = correct_tracking_drift(
+                all_depth, flip, cap.depth_scale, up=np.array([0.0, 1.0, 0.0]) if cap.format in ARKIT_FORMATS else None)
+        else:
+            fuse_frames = all_depth
         log.step("Building the LiDAR mesh from the depth maps")
-        mesh, fused = fuse_depth_mesh(paths, all_depth, flip, cap.depth_scale)
+        mesh, fused = fuse_depth_mesh(paths, fuse_frames, flip, cap.depth_scale)
         up, units = ("+y" if up == "auto" else up), ("m" if units == "auto" else units)
 
     log.step(f"Bringing the mesh into the world frame ({mesh.name})")

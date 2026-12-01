@@ -78,7 +78,7 @@ def cmd_train(args, paths: ScenePaths) -> None:
     train(paths, preset=args.preset, python=Path(args.python) if args.python else None,
           gsplat_dir=Path(args.gsplat_dir) if args.gsplat_dir else None, cap_max=args.cap_max,
           sh_degree=args.sh_degree, max_steps=args.steps, viewer=args.viewer, extra=args.extra,
-          source=args.source, dry_run=args.dry_run)
+          source=args.source, dry_run=args.dry_run, data_factor=args.data_factor)
 
 
 def cmd_mesh(args, paths: ScenePaths) -> None:
@@ -284,6 +284,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--cap-max", type=int, help="max Gaussians (overrides the preset)")
     sp.add_argument("--sh-degree", type=int, choices=[0, 1, 2, 3])
     sp.add_argument("--steps", type=int)
+    sp.add_argument("--data-factor", type=int, choices=[1, 2, 4],
+                    help="train on photos this many times smaller (default: the preset's size limit)")
     sp.add_argument("--source", choices=["auto", "posed", "colmap"], default="auto",
                     help="training poses: the phone's (posed/) or COLMAP's (default: posed if imported)")
     sp.add_argument("--viewer", action="store_true", help="keep gsplat's live web viewer (port 8080)")

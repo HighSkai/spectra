@@ -156,14 +156,18 @@ def test_drift_correction_puts_drifted_cameras_back(tmp_path):
     make_stray_export(tmp_path / "src", tmp_path / "scan")
     cap = stray.read_stray(tmp_path / "scan", tmp_path / "frames")
 
-    def error():
-        return np.array([np.linalg.norm(f.c2w[:3, 3] - truth[int(f.name)]) for f in cap.depth_frames])
+    def error(frames):
+        return np.array([np.linalg.norm(f.c2w[:3, 3] - truth[int(f.name)]) for f in frames])
 
-    before = error()
-    info = posed.correct_tracking_drift(cap.depth_frames, cap.frames, posed.AXES["opencv"], 0.001)
-    after = error()
+    before = error(cap.depth_frames)
+    photos_before = [f.c2w.copy() for f in cap.frames]
+    fixed, info = posed.correct_tracking_drift(cap.depth_frames, posed.AXES["opencv"], 0.001, up=np.array([0, 1.0, 0]))
+    after = error(fixed)
     assert np.median(before) > 0.04 and before.max() > 0.1
     assert np.median(after) < 0.015 and after.max() < 0.03, (np.median(after), after.max(), info)
     assert info["max_turn_deg"] > 0.5
-    photo = {f.name: f for f in cap.frames}  # the photos got the same corrections as the depth frames
-    assert all(np.allclose(photo[f.name].c2w, f.c2w) for f in cap.depth_frames if f.name in photo)
+    # heading only: the phone's tilt doesn't drift (ARKit keeps gravity), so no correction may tilt a frame
+    assert all(abs(g.c2w[1, 1] - f.c2w[1, 1]) < 1e-9 for f, g in zip(cap.depth_frames, fixed))
+    # the corrections are for the mesh: the frames themselves (and the photos) keep the phone's poses
+    assert np.allclose(error(cap.depth_frames), before)
+    assert all(np.array_equal(f.c2w, c) for f, c in zip(cap.frames, photos_before))
